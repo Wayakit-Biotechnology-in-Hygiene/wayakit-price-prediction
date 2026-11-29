@@ -19,13 +19,20 @@ pytestmark = pytest.mark.unit
 cot = load_module("ml_model/odoo_api_cotizations.py")
 
 
+KSA_COMPANY = {"id": 7, "name": "Fake KSA Co", "currency_id": [153, "SAR"]}
+
+
 class FakeModels:
+    """Answers `res.company` with one Saudi company (SAR) and every other call with `records`."""
+
     def __init__(self, records):
         self.records = records
         self.calls = []
 
     def execute_kw(self, db, uid, token, model, method, args, kwargs=None):
         self.calls.append((model, method, args, kwargs))
+        if model == "res.company":
+            return [dict(KSA_COMPANY)]
         return list(self.records)
 
 
@@ -76,10 +83,11 @@ def test_no_year_is_hard_coded_in_the_query_code():
 def test_fetch_sends_the_window_in_the_domain_and_asks_only_the_needed_fields():
     session, models = _session(LINES)
     start, end = cot.sales_window(date(2026, 11, 17))
-    assert cot.fetch_sale_lines(session, start, end) == LINES
+    assert cot.fetch_sale_lines(session, start, end, 7) == LINES
     [(model, method, args, kwargs)] = models.calls
     assert (model, method) == ("sale.order.line", "search_read")
     domain = args[0]
+    assert ["company_id", "=", 7] in domain
     assert ["order_id.date_order", ">=", start] in domain
     assert ["order_id.date_order", "<=", end] in domain
     assert ["order_id.state", "=", "sale"] in domain
@@ -102,7 +110,9 @@ def test_main_writes_the_csv_and_returns_0(tmp_path):
     assert cot.main(["--output", str(out)], session=session, today=date(2026, 11, 17)) == 0
     df = pd.read_csv(out, encoding="utf-8-sig")
     assert df["Product_ID"].tolist() == ["FP-001", "FP-002"]
-    assert models.calls[0][2][0][-2:] == [["order_id.date_order", ">=", "2025-11-17 00:00:00"],
+    assert [c[:2] for c in models.calls] == [("res.company", "search_read"), ("sale.order.line", "search_read")]
+    assert ["company_id", "=", 7] in models.calls[1][2][0], "only the KSA company's sales"
+    assert models.calls[1][2][0][-2:] == [["order_id.date_order", ">=", "2025-11-17 00:00:00"],
                                          ["order_id.date_order", "<=", "2026-11-17 23:59:59"]]
 
 
@@ -113,3 +123,19 @@ def test_zero_sale_lines_returns_1_and_keeps_the_previous_csv(tmp_path):
     session, _ = _session([])
     assert cot.main(["--output", str(out)], session=session, today=date(2026, 11, 17)) == 1
     assert out.read_text(encoding="utf-8") == before
+
+
+def test_main_without_a_single_sar_saudi_company_raises_before_reading_sales(tmp_path):
+    """Several companies are visible (KSA, MX, CO since 2026-11-29); no Saudi one means no read."""
+    class NoSaudi(FakeModels):
+        def execute_kw(self, db, uid, token, model, method, args, kwargs=None):
+            self.calls.append((model, method, args, kwargs))
+            return [] if model == "res.company" else list(self.records)
+
+    from pi_odoo import OdooError
+    models = NoSaudi(LINES)
+    session = OdooSession(models=models, db="FAKE-db", uid=1, api_token="FAKE-token")
+    with pytest.raises(OdooError, match="found 0"):
+        cot.main(["--output", str(tmp_path / "x.csv")], session=session, today=date(2026, 11, 17))
+    assert [c[:2] for c in models.calls] == [("res.company", "search_read")]
+    assert not (tmp_path / "x.csv").exists()

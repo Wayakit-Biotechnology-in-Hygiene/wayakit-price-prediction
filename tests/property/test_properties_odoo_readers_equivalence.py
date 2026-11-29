@@ -15,6 +15,9 @@ records): nothing reaches AWS or Odoo. The base can have either shape:
 The new version runs `main(argv, session=<fake>)`. Both CSVs must be byte-identical, and both
 versions must send the same `execute_kw` query (against a pre-F2 base, the sales window of
 `odoo_api_cotizations.py` is the only intended difference: C12; an F2 base gets the same `today`).
+Since 2026-11-29 the sales and competitor readers also look up the KSA company (`res.company`) and
+filter by it; against a base without that filter, the lookup and the `company_id` condition are the
+only other intended differences (`_without_company_filter`).
 Modules shared by both versions (`pi_odoo`, `log_config`, ...) come from the working tree.
 
 If the base ref does not exist locally the test FAILS (`git fetch origin`), as the ML differential.
@@ -60,14 +63,37 @@ def _base_source(rel: str) -> str:
     return r.stdout
 
 
+KSA_COMPANY_ID = 7
+
+
 class FakeModels:
+    """Answers `res.company` with one Saudi company (SAR) and every other call with `records`
+    (the domain is ignored, so both versions get the same records)."""
+
     def __init__(self, records):
         self.records = records
         self.calls = []
 
     def execute_kw(self, db, uid, token, model, method, args, kwargs=None):
         self.calls.append((model, method, json.loads(json.dumps(args)), kwargs))
+        if model == "res.company":
+            return [{"id": KSA_COMPANY_ID, "name": "Fake KSA Co", "currency_id": [153, "SAR"]}]
         return [dict(r) for r in self.records]
+
+
+def _without_company_filter(calls: list, company_condition: list) -> list:
+    """`calls` without the KSA company lookup and without `company_condition` in the domains.
+    Asserts the new version did make the lookup first and filtered by that company."""
+    assert calls[0][:2] == ("res.company", "search_read"), calls
+    out = []
+    for model, method, args, kwargs in calls[1:]:
+        assert company_condition in args[0], (model, args)
+        out.append((model, method, [[c for c in args[0] if c != company_condition], *args[1:]], kwargs))
+    return out
+
+
+def _base_filters_by_company(calls: list) -> bool:
+    return any(c[0] == "res.company" for c in calls)
 
 
 class FakeCommon:
@@ -235,6 +261,8 @@ def test_competitor_products_csv_is_identical_to_base(records):
     base_calls, new_calls = _compare("ml_model/odoo_api_competitor_products.py",
                                      "ml_model/competitor_products_from_odoo.csv", records,
                                      added_last_column="Source channel")
+    if not _base_filters_by_company(base_calls):  # base before 2026-11-29: unfiltered
+        new_calls = _without_company_filter(new_calls, ["company_id", "in", [KSA_COMPANY_ID, False]])
     assert new_calls == base_calls, "the competitor.product query changed"
 
 
@@ -245,6 +273,10 @@ def test_sales_csv_is_identical_to_base_and_only_the_window_changes(records):
     # an F2-shaped base gets the same `today`, so its window must match too).
     base_calls, new_calls = _compare("ml_model/odoo_api_cotizations.py", "ml_model/wayakit_cotizations.csv",
                                      records, today=date(2026, 11, 17))
+    if not _base_filters_by_company(base_calls):  # base before 2026-11-29: unfiltered
+        new_calls = _without_company_filter(new_calls, ["company_id", "=", KSA_COMPANY_ID])
+    else:
+        base_calls, new_calls = base_calls[1:], new_calls[1:]
     assert len(base_calls) == len(new_calls) == 1
     (bm, bmeth, bargs, bkw), (nm, nmeth, nargs, nkw) = base_calls[0], new_calls[0]
     assert (bm, bmeth, bkw) == (nm, nmeth, nkw)

@@ -29,13 +29,23 @@ READERS = {
 SCRIPTS = [*READERS, "scraper/odoo_api_connection_products.py", "ml_model/odoo_api_price_suggestion.py"]
 
 
+# Readers that filter by the KSA company look it up first (`pi_odoo.get_ksa_company`, 2026-11-29).
+COMPANY_FILTERED = {"ml_model/odoo_api_competitor_products.py", "ml_model/odoo_api_cotizations.py"}
+
+
 class FakeModels:
+    """Answers `res.company` with one Saudi company (SAR) and every other call with `records`."""
+
     def __init__(self, records):
         self.records = records
         self.calls = []
+        self.args = []
 
     def execute_kw(self, db, uid, token, model, method, args, kwargs=None):
         self.calls.append((model, method))
+        self.args.append(args)
+        if model == "res.company":
+            return [{"id": 7, "name": "Fake KSA Co", "currency_id": [153, "SAR"]}]
         return list(self.records)
 
 
@@ -68,7 +78,8 @@ def test_zero_records_returns_1_and_keeps_the_previous_csv(tmp_path, rel, model)
     session = OdooSession(models=models, db="FAKE-db", uid=1, api_token="FAKE-token")
     assert load_module(rel).main(["--output", str(out)], session=session) == 1
     assert out.read_text(encoding="utf-8") == "col\nprevious run\n"
-    assert models.calls == [(model, "search_read")]
+    company = [("res.company", "search_read")] if rel in COMPANY_FILTERED else []
+    assert models.calls == [*company, (model, "search_read")]
 
 
 @pytest.mark.parametrize("rel", READERS)
@@ -143,3 +154,22 @@ def test_analysis_list_with_a_missing_column_raises(drop_from, column):
     with pytest.raises(conn.AnalysisListError):
         conn.build_analysis_list(products, modifiers)
     assert issubclass(conn.AnalysisListError, ValueError)
+
+
+def test_competitor_products_read_only_the_ksa_company_or_no_company(tmp_path):
+    """The Odoo user also sees the Mexico and Colombia companies (2026-11-29)."""
+    m = load_module("ml_model/odoo_api_competitor_products.py")
+    models = FakeModels([{"date": "2026-11-14", "product_channel": "retail", "classification_id": False,
+                          "product_category": False, "subindustry_id": False, "industry_id": False,
+                          "generic_product_type": False, "total_quantity": 1.0, "uom": "ml",
+                          "price_unit_sar": 1.0, "company": False}])
+    session = OdooSession(models=models, db="FAKE-db", uid=1, api_token="FAKE-token")
+    assert m.main(["--output", str(tmp_path / "c.csv")], session=session) == 0
+    assert models.calls == [("res.company", "search_read"), ("competitor.product", "search_read")]
+    assert models.args[1][0] == [["company_id", "in", [7, False]]]
+
+
+def test_products_read_has_no_company_filter_because_product_master_has_no_company():
+    """`product.master` has no `company_id` (checked in Odoo, 2026-11-29): nothing to filter."""
+    m = load_module("ml_model/odoo_api_products.py")
+    assert not any("company" in str(c) for c in m.DOMAIN)

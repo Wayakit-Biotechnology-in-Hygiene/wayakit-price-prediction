@@ -36,8 +36,10 @@ folder): the new prices are what Odoo now shows, and they are what 3_predicted_p
 stability brake compares the next run against, also when the cleanup then fails. If only that
 copy fails, the upload and the cleanup still go on, and the script exits 1 (see `upload`).
 
-Before any write the script checks that the Odoo user sees exactly one company (the PI
-database is KSA only); if it sees more, it exits 1: a company filter is needed, not a guess.
+Before any write the script confirms the KSA company (`pi_odoo.get_ksa_company`: the only
+company in Saudi Arabia, currency SAR); if there is none, more than one, or its currency is not
+SAR, it exits 1 instead of guessing. `product.price.suggestion` has no company field, so the
+records themselves carry no company.
 
 Importing this module does not read secrets or connect to Odoo. The functions take an
 `OdooSession` (pi_odoo) so tests can pass a fake `models`.
@@ -304,9 +306,9 @@ def save_uploaded_report(report_file: str, state_file: str) -> None:
 
 def confirm_company(session: 'OdooSession') -> str:
     """Company guard before any write (see module docstring). Returns the company name."""
-    from pi_odoo import get_single_company
-    company_id, company_name = get_single_company(session)
-    logger.info(f"Odoo company confirmed: '{company_name}' (id {company_id}), the only one visible.")
+    from pi_odoo import get_ksa_company
+    company_id, company_name = get_ksa_company(session)
+    logger.info(f"Odoo company confirmed: '{company_name}' (id {company_id}), the KSA company (SAR).")
     return company_name
 
 

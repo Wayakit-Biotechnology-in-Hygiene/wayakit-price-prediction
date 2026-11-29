@@ -1,7 +1,9 @@
 """Reads confirmed Wayakit sales (`sale.order.line`) from Odoo into ml_model/wayakit_cotizations.csv.
 
 The window is the last 12 months up to the run date (UTC), computed by `sales_window()`;
-before F2 it was fixed to 2025 and 2026 sales never reached training (C12).
+before F2 it was fixed to 2025 and 2026 sales never reached training (C12). Only lines of the
+KSA company are read (`company_id`, from `pi_odoo.get_ksa_company`): the Odoo user also sees the
+Mexico and Colombia companies, whose prices are not in SAR (2026-11-29).
 
 Importing this module does not read secrets or connect to Odoo: that happens in `main()`.
 `fetch_sale_lines()` takes an `OdooSession` (pi_odoo) so tests can pass a fake `models`.
@@ -17,7 +19,7 @@ import pandas as pd
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from log_config import get_logger
-from pi_odoo import OdooSession, connect
+from pi_odoo import OdooSession, connect, get_ksa_company
 from pi_secrets import get_odoo_credentials
 
 logger = get_logger()
@@ -62,9 +64,11 @@ def sales_window(today) -> tuple:
     return start.strftime(ODOO_DATETIME_FORMAT), end.strftime(ODOO_DATETIME_FORMAT)
 
 
-def build_domain(start: str, end: str) -> list:
-    """`sale.order.line` domain: confirmed orders, positive lines, `[FP-...]` products, in window."""
+def build_domain(start: str, end: str, company_id: int) -> list:
+    """`sale.order.line` domain: confirmed orders of the KSA company, positive lines, `[FP-...]`
+    products, in window."""
     return [
+        ['company_id', '=', company_id],
         ['order_id.state', '=', 'sale'],
         ['product_uom_qty', '>', 0],
         ['price_subtotal', '>', 0],
@@ -74,10 +78,11 @@ def build_domain(start: str, end: str) -> list:
     ]
 
 
-def fetch_sale_lines(session: OdooSession, start: str, end: str) -> list:
-    """Reads the sale lines of the window (one `search_read` call)."""
-    logger.info(f"Searching records in '{MODEL_NAME}' from {start} to {end} (UTC)...")
-    records = session.execute(MODEL_NAME, 'search_read', build_domain(start, end), fields=FIELDS_TO_GET)
+def fetch_sale_lines(session: OdooSession, start: str, end: str, company_id: int) -> list:
+    """Reads the KSA company's sale lines of the window (one `search_read` call)."""
+    logger.info(f"Searching records in '{MODEL_NAME}' of company id {company_id} from {start} to {end} (UTC)...")
+    records = session.execute(MODEL_NAME, 'search_read', build_domain(start, end, company_id),
+                              fields=FIELDS_TO_GET)
     logger.info(f"Found {len(records)} order lines matching the format.")
     return records
 
@@ -109,7 +114,9 @@ def main(argv=None, session: OdooSession = None, today=None) -> int:
     if session is None:
         session = connect(get_odoo_credentials())
 
-    records = fetch_sale_lines(session, start, end)
+    company_id, company_name = get_ksa_company(session)
+    logger.info(f"Odoo company: '{company_name}' (id {company_id}), the KSA company (SAR).")
+    records = fetch_sale_lines(session, start, end, company_id)
     if not records:
         # 12 months without a single sale means a broken query or the wrong database, not a
         # quiet month; training on the previous CSV would hide it.

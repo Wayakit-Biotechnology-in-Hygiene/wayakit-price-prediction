@@ -1,6 +1,9 @@
 """Reads the competitor products registered in Odoo (`competitor.product`) into
 ml_model/competitor_products_from_odoo.csv.
 
+Only records of the KSA company, or with no company, are read (`company_id`, from
+`pi_odoo.get_ksa_company`): the Odoo user also sees the Mexico and Colombia companies (2026-11-29).
+
 Importing this module does not read secrets or connect to Odoo: that happens in `main()`.
 `fetch_competitor_products()` takes an `OdooSession` (pi_odoo) so tests can pass a fake `models`.
 Any failure (secrets, authentication, query, 0 records, write) exits with code 1.
@@ -13,7 +16,7 @@ import pandas as pd
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from log_config import get_logger
-from pi_odoo import OdooSession, connect
+from pi_odoo import OdooSession, connect, get_ksa_company
 from pi_secrets import get_odoo_credentials
 
 logger = get_logger()
@@ -73,10 +76,15 @@ FINAL_COLUMNS_ORDER = [
 SOURCE_CHANNEL_COLUMN = 'Source channel'
 
 
-def fetch_competitor_products(session: OdooSession) -> list:
-    """Reads every `competitor.product` record (empty domain, one `search_read` call)."""
-    logger.info(f"Searching records in Odoo model '{MODEL_NAME}'...")
-    records = session.execute(MODEL_NAME, 'search_read', [], fields=FIELDS_TO_GET)
+def build_domain(company_id: int) -> list:
+    """`competitor.product` domain: records of the KSA company or with no company set."""
+    return [['company_id', 'in', [company_id, False]]]
+
+
+def fetch_competitor_products(session: OdooSession, company_id: int) -> list:
+    """Reads the KSA company's `competitor.product` records (one `search_read` call)."""
+    logger.info(f"Searching records in Odoo model '{MODEL_NAME}' of company id {company_id}...")
+    records = session.execute(MODEL_NAME, 'search_read', build_domain(company_id), fields=FIELDS_TO_GET)
     logger.info(f"{len(records)} competitor products found.")
     return records
 
@@ -122,7 +130,9 @@ def main(argv=None, session: OdooSession = None) -> int:
     if session is None:
         session = connect(get_odoo_credentials())
 
-    records = fetch_competitor_products(session)
+    company_id, company_name = get_ksa_company(session)
+    logger.info(f"Odoo company: '{company_name}' (id {company_id}), the KSA company (SAR).")
+    records = fetch_competitor_products(session, company_id)
     if not records:
         # Without records the previous CSV would stay in place and 1a would use stale data.
         logger.error(f"No records found in '{MODEL_NAME}'. Aborting.")

@@ -10,7 +10,8 @@ What it proves:
 - create fails → exit 1, the old suggestions are untouched and no IDs file is left;
 - archive or unlink fails → exit 1, the IDs file is kept, and `--cleanup-previous` finishes the
   job without archiving twice;
-- more (or fewer) than one visible company → exit 1 before any write;
+- the KSA company is picked by country among the visible ones (KSA, MX and CO since 2026-11-29);
+  no Saudi company, two, or one whose currency is not SAR → exit 1 before any write;
 - `--dry-run` never touches the session and writes the records CSV;
 - `build_records` / `check_parse_quality`: bad rows are skipped one by one, but no valid rows or
   more than 5 % skipped → exit 1.
@@ -48,11 +49,16 @@ class OdooDown(Exception):
     pass
 
 
+# What the Odoo user PI connects with sees since 2026-11-29: KSA plus the Mexico and Colombia companies.
+COMPANIES = (("Fake KSA Co", "SA", "SAR"), ("Fake MX Co", "MX", "MXN"), ("Fake CO Co", "CO", "COP"))
+
+
 class FakeOdoo:
     """In-memory Odoo with just what the upload uses."""
 
-    def __init__(self, existing: int = 3, companies=("Fake KSA Co",), fail=()):
-        self.companies = [{"id": i + 1, "name": n} for i, n in enumerate(companies)]
+    def __init__(self, existing: int = 3, companies=COMPANIES, fail=()):
+        self.companies = [{"id": i + 1, "name": n, "country_code": c, "currency_id": [i + 10, cur]}
+                          for i, (n, c, cur) in enumerate(companies)]
         self.next_id = 100
         self.table = {}
         for i in range(existing):
@@ -77,7 +83,11 @@ class FakeOdoo:
         if (model, method) in self.fail:
             raise OdooDown(f"fake failure on {model}.{method}")
         if model == "res.company" and method == "search_read":
-            return [dict(c) for c in self.companies]
+            [[field, op, code]] = args[0]
+            # res.company.country_id is not stored: Odoo 17 would ignore a domain on it (2026-11-29).
+            assert (field, op) == ("partner_id.country_id.code", "=") and kwargs == {"fields": ["name", "currency_id"]}
+            return [{"id": c["id"], "name": c["name"], "currency_id": c["currency_id"]}
+                    for c in self.companies if c["country_code"] == code]
         table = self.table if model == SUG else self.history
         if method == "search":
             assert args == [[]], args
@@ -221,9 +231,13 @@ def test_partial_mode_only_creates(report, ids_file):
     assert len(odoo.table) == 5 and not ids_file.exists()
 
 
-@pytest.mark.parametrize("companies", [(), ("Fake KSA Co", "Fake MX Co")], ids=["none", "two"])
+@pytest.mark.parametrize("companies", [
+    (("Fake MX Co", "MX", "MXN"), ("Fake CO Co", "CO", "COP")),
+    (("Fake KSA Co", "SA", "SAR"), ("Fake KSA Co 2", "SA", "SAR"), ("Fake MX Co", "MX", "MXN")),
+    (("Fake KSA Co", "SA", "USD"),),
+], ids=["no-saudi-company", "two-saudi-companies", "saudi-company-not-in-sar"])
 @pytest.mark.parametrize("mode", ["--run_mode=full", "--run_mode=partial", "--cleanup-previous"])
-def test_not_exactly_one_company_exits_1_before_any_write(report, ids_file, companies, mode):
+def test_no_single_sar_saudi_company_exits_1_before_any_write(report, ids_file, companies, mode):
     odoo = FakeOdoo(existing=3, companies=companies)
     if mode == "--cleanup-previous":
         up.save_previous_ids(str(ids_file), sorted(odoo.table))

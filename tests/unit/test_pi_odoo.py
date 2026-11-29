@@ -76,22 +76,29 @@ def test_execute_forwards_to_execute_kw():
                              [[["a", "=", 1]]], {"fields": ["name"]})]
 
 
-def test_single_company_is_returned():
-    models = FakeModels({("res.company", "search_read"): [{"id": 1, "name": "Fake KSA Co"}]})
+KSA = {"id": 1, "name": "Fake KSA Co", "currency_id": [153, "SAR"]}
+
+
+def test_ksa_company_is_picked_by_country_and_returned():
+    models = FakeModels({("res.company", "search_read"): [KSA]})
     session = po.OdooSession(models=models, db="FAKE-db", uid=3, api_token="FAKE-token")
-    assert po.get_single_company(session) == (1, "Fake KSA Co")
-    assert [c[3:5] for c in models.calls] == [("res.company", "search_read")]
+    assert po.get_ksa_company(session) == (1, "Fake KSA Co")
+    assert models.calls == [("FAKE-db", 3, "FAKE-token", "res.company", "search_read",
+                             [[["partner_id.country_id.code", "=", "SA"]]], {"fields": ["name", "currency_id"]})]
 
 
-@pytest.mark.parametrize("companies", [
-    [],
-    [{"id": 1, "name": "Fake KSA Co"}, {"id": 2, "name": "Fake MX Co"}],
-], ids=["none", "two"])
-def test_zero_or_several_companies_refuse_to_guess(companies):
+@pytest.mark.parametrize("companies, match", [
+    ([], "found 0"),
+    ([KSA, {**KSA, "id": 9, "name": "Fake KSA Co 2"}], "found 2"),
+    ([{**KSA, "currency_id": [2, "USD"]}], "currency 'USD'"),
+    ([{**KSA, "currency_id": False}], "currency None"),
+], ids=["none", "two", "not-sar", "no-currency"])
+def test_no_single_sar_saudi_company_refuses_to_guess(companies, match):
     models = FakeModels({("res.company", "search_read"): companies})
     session = po.OdooSession(models=models, db="FAKE-db", uid=3, api_token="FAKE-token")
-    with pytest.raises(po.OdooError, match="company filter is needed"):
-        po.get_single_company(session)
+    with pytest.raises(po.OdooError, match=match) as exc:
+        po.get_ksa_company(session)
+    assert "Not guessing the company" in str(exc.value)
 
 
 # --- Review P2 (d9013ee): XML-RPC calls have a timeout -------------------------------------------
