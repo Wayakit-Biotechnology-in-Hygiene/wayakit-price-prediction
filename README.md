@@ -2,7 +2,7 @@
 
 Suggested prices for Wayakit's Saudi Arabia catalog. Competitor site scrapers → CSV → RandomForest model (scikit-learn) → `product.price.suggestion` in Odoo (previous suggestions are archived in `product.price.suggestion.history`). It runs on an EC2 in Wayakit's AWS account, region eu-north-1.
 
-> **Odoo:** confirm the company (KSA or MX) before reading or writing. The reads **do not filter by company** (`ml_model/odoo_api_*.py`); the database is KSA only (Mafer, 2026-11-17). Since F2 the upload refuses to write if the Odoo user sees more than one company.
+> **Odoo:** confirm the company (KSA, MX or CO) before reading or writing. The Odoo user PI connects with sees the KSA, Mexico and Colombia companies (2026-11-29). Since 2026-11-29 the KSA company is picked by country (`pi_odoo.get_ksa_company()`: the only `res.company` whose partner is in Saudi Arabia, `partner_id.country_id.code = SA`, currency SAR; none, several or a non-SAR one → exit 1, never a guess) before the sales and competitor reads and before the upload; the sales read filters by `company_id`. `product.master` and `product.price.suggestion` have no company field.
 
 No credentials go in the repo, and no new CSVs or data are added: the only versioned CSVs are the 3 listed in "How to run it locally".
 
@@ -66,7 +66,7 @@ Except what is marked F2 or F3 (code and scripts only), none of this exists yet;
 | `run_pipeline.sh` | Pipeline that runs on the instance. Since F3: one run, no arguments (the pre-F2 code on the instance still has stage 1 and `--stage 2`) |
 | `log_config.py` | Logging with rotation; writes `wayakit_app.log` to the log folder outside the repo (`PI_LOG_DIR`, default `../logs`) |
 | `pi_secrets.py` | The only reader of the `prod/wayakit-app` secret (`get_secret()`, `get_odoo_credentials()`), since F2 |
-| `pi_odoo.py` | Shared Odoo XML-RPC session (`connect()`, `OdooSession`, `get_single_company()`), since F2 |
+| `pi_odoo.py` | Shared Odoo XML-RPC session (`connect()`, `OdooSession`, `get_ksa_company()`), since F2 (the company guard since 2026-11-29) |
 | `requirements.txt` | Dependencies, without pinned versions |
 | `infra/` | F3 boto3 scripts (one per resource; `config.py` and `_aws.py` shared; `check_pi.py` read-only check), `release.py` (F4: publishes a release and runs the deploy-only boot) and `infra/instance/` (`bootstrap.sh`, `pi-pipeline.service`, `pi_boot_guard.py`; F4: `pi-deploy.service`, `pi_deploy.py`). Tested with fakes only |
 | `tests/` | Tests without network: `unit/`, `property/` (Hypothesis), `e2e/` (ML stages and `run_pipeline.sh` in a temporary copy) and `differential/` (base branch against the new version). Run with `scripts/verify.sh quick\|full` |

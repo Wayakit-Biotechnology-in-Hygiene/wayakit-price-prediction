@@ -87,18 +87,38 @@ def connect(credentials: Any,
                        api_token=credentials.api_token)
 
 
-def get_single_company(session: OdooSession) -> tuple[int, str]:
-    """Returns `(id, name)` of the only company visible to the Odoo user.
+KSA_COUNTRY_CODE = "SA"
+KSA_CURRENCY = "SAR"
 
-    The PI Odoo database is KSA only (Mafer, 2026-11-17), but the code does not filter by
-    `company_id`. Before any write we check that the user sees exactly one company; if it sees
-    more than one, a company filter is needed and we refuse to guess.
+
+def get_ksa_company(session: OdooSession) -> tuple[int, str]:
+    """Returns `(id, name)` of the KSA company: the only company whose country is Saudi Arabia
+    (`partner_id.country_id.code` `SA`), which must have the currency SAR.
+
+    PI prices are for Saudi Arabia only. The Odoo user PI connects with also sees the Mexico and
+    Colombia companies (found 2026-11-29; until then PI required it to see exactly one company), so
+    the company is picked by its country instead of being assumed. Zero or several Saudi companies,
+    or one whose currency is not SAR, raise `OdooError`: never guess the company.
+
+    The country is read through the company's partner: `res.company.country_id` is computed and not
+    stored, so Odoo 17 silently drops a domain on it (it returned all three companies when checked
+    on 2026-11-29), while `partner_id.country_id` is stored (it returned only the KSA company).
     """
-    companies = session.execute("res.company", "search_read", [], fields=["name"])
+    companies = session.execute("res.company", "search_read",
+                                [["partner_id.country_id.code", "=", KSA_COUNTRY_CODE]],
+                                fields=["name", "currency_id"])
     if len(companies) != 1:
         names = sorted(str(c.get("name")) for c in companies)
         raise OdooError(
-            f"Expected exactly 1 company visible to the Odoo user, found {len(companies)} "
-            f"({', '.join(names) or 'none'}). A company filter is needed before writing; not guessing."
+            f"Expected exactly 1 company in Saudi Arabia (country code {KSA_COUNTRY_CODE}) visible to "
+            f"the Odoo user, found {len(companies)} ({', '.join(names) or 'none'}). Not guessing the company."
         )
-    return companies[0]["id"], companies[0]["name"]
+    company = companies[0]
+    currency = company.get("currency_id")
+    currency_name = currency[1] if isinstance(currency, (list, tuple)) and len(currency) == 2 else None
+    if currency_name != KSA_CURRENCY:
+        raise OdooError(
+            f"The Saudi company '{company.get('name')}' has currency {currency_name!r}, expected "
+            f"{KSA_CURRENCY}. Not guessing the company."
+        )
+    return company["id"], company["name"]

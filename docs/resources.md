@@ -97,16 +97,16 @@ Outside the scripts (manual steps):
 
 ### Odoo (KSA)
 
-**Confirm the company before reading or writing.** The database PI uses is KSA only (Mafer, 2026-11-17). No read filters by `company_id`; since F2 the upload checks, before any write, that the API user sees exactly one company (`res.company`) and exits 1 if it sees more (`pi_odoo.get_single_company()`).
+**Confirm the company before reading or writing.** The Odoo user PI connects with sees three companies (2026-11-29): Advanced Solutions for Detergents LLC (Saudi Arabia, SAR), Wayakit SAPI de CV (Mexico, MXN) and WAYAKIT Colombia (COP). Since 2026-11-29 the KSA company is picked by country (`pi_odoo.get_ksa_company()`: the only `res.company` whose partner is in Saudi Arabia, `partner_id.country_id.code = SA`, currency SAR; none, several or a non-SAR one → exit 1, never a guess), before the sales and competitor reads and before any write (from F2 to 2026-11-29 the upload required exactly one visible company). `product.master` and `product.price.suggestion` have no company field, so those reads and writes carry no company.
 
 Connection: XML-RPC with an API token, credentials in `prod/wayakit-app` read by `pi_secrets.get_odoo_credentials()`; authentication in `pi_odoo.connect()` (exits 1 if Odoo returns no uid).
 
 | Operation | Model | Where | Note |
 |---|---|---|---|
 | Reads | `product.master` (active, without Maritime or Defense) | `ml_model/odoo_api_products.py` (`fetch_products`) | Wayakit products and costs (`unit_cost_sar`). 0 records → exit 1 |
-| Reads | `sale.order.line` (`order_id.state = sale`, `name like '[FP-%'`) | `ml_model/odoo_api_cotizations.py` (`fetch_sale_lines`) | Last 12 rolling months up to the run date (`sales_window()`, since F2). 0 lines → exit 1 |
-| Reads | `competitor.product` (all records) | `ml_model/odoo_api_competitor_products.py` (`fetch_competitor_products`) | Competitor products loaded in Odoo. 0 records → exit 1 |
-| Reads | `res.company` (visible companies) | `pi_odoo.get_single_company()`, called by the upload | Company guard before any write (since F2) |
+| Reads | `sale.order.line` (KSA `company_id`, `order_id.state = sale`, `name like '[FP-%'`) | `ml_model/odoo_api_cotizations.py` (`fetch_sale_lines`) | Last 12 rolling months up to the run date (`sales_window()`, since F2). 0 lines → exit 1 |
+| Reads | `competitor.product` (KSA company or no company) | `ml_model/odoo_api_competitor_products.py` (`fetch_competitor_products`) | Competitor products loaded in Odoo. 0 records → exit 1 |
+| Reads | `res.company` (`partner_id.country_id.code = SA`) | `pi_odoo.get_ksa_company()`, called by the sales and competitor reads and by the upload | Picks the KSA company and checks its currency is SAR (since 2026-11-29; F2 to 2026-11-29: exactly one visible company) |
 | Writes | `product.price.suggestion` (`create`; in full mode, then `read` + `unlink` of the previous IDs only) | `ml_model/odoo_api_price_suggestion.py` (`upload`, `archive_and_unlink`) | Since F2: create first, record the new IDs, check they exist (`search_count`), then delete the previous IDs saved in `odoo_previous_suggestion_ids.json` in the log folder (`PI_LOG_DIR`, default `<repo>/../logs`); `--dry-run` and `--cleanup-previous`. XML-RPC calls time out after 300 s. See `docs/runbook.md`, *Re-uploading suggestions* |
 | Writes | `product.price.suggestion.history` (`create`) | `ml_model/odoo_api_price_suggestion.py` (`archive_and_unlink`) | Copy of the previous suggestions (full mode and `--cleanup-previous` only) |
 
