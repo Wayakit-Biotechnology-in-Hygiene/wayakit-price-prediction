@@ -21,7 +21,7 @@ from tests.e2e import _helpers as h
 pytestmark = pytest.mark.e2e
 
 # Report price columns (`generate_predictions` in `ml_model/3_predicted_prices.py`).
-PRICE_COLUMNS = ["cost_per_unit", "predicted_price", "predicted_price_per_unit",
+PRICE_COLUMNS = ["cost_per_unit", "predicted_price", "predicted_price_per_unit", "model_price_per_unit",
                  "porcentaje_de_ganancia", "market_min_found", "market_max_found", "model_confidence",
                  "market_median_found", "market_p75_found"]
 FLOOR_FACTOR = 1.30  # `MARGIN_FLOOR` in `3_predicted_prices.py`
@@ -113,6 +113,24 @@ def test_final_price_respects_the_margin_floor(report):
                                      f"final price < cost × {FLOOR_FACTOR}")
 
 
+def test_price_per_unit_times_size_is_the_suggested_price(report, to_predict):
+    # 2026-11-30: the uploaded price per unit is the final price / size (liters, else pieces, the
+    # rule of 3_predicted_prices.py), rounded to the cent; 0 for a product without a size.
+    volume = pd.to_numeric(to_predict["Volume_Liters"], errors="coerce").fillna(0.0)
+    pieces = pd.to_numeric(to_predict["Pack_quantity_Units"], errors="coerce").fillna(0.0)
+    size = pd.Series(np.where(volume > 0, volume, np.where(pieces > 0, pieces, 0.0)), index=report.index)
+    sized = size > 0
+    assert sized.any()
+    gap = (report["predicted_price_per_unit"] * size - report["predicted_price"]).abs()
+    bad = sized & (gap > 0.005 * size + 1e-6)
+    assert not bad.any(), _fail_rows(report.assign(size=size), bad,
+                                     ["Product_ID", "size", "predicted_price", "predicted_price_per_unit"],
+                                     "price per unit x size differs from the suggested price")
+    no_size = ~sized & (report["predicted_price_per_unit"] != 0)
+    assert not no_size.any(), _fail_rows(report, no_size, ["Product_ID", "predicted_price_per_unit"],
+                                         "price per unit on a product without a size")
+
+
 def test_clamp_to_market_range(report):
     assert (report["market_min_found"] <= report["market_max_found"] + 1e-9).all()
     few = report["competitors_count"] < MIN_COMPETITORS_FOR_CLAMP
@@ -134,7 +152,7 @@ def test_clamp_to_market_range(report):
     assert (report.loc[adjusted, "market_p75_found"] >= report.loc[adjusted, "market_min_found"] - ROUND_TOL).all()
     assert (report.loc[adjusted, "market_p75_found"]
             <= 4 * report.loc[adjusted, "market_max_found"] + ROUND_TOL).all()
-    clamped_rows = ~few & (report["predicted_price_per_unit"] > 0)
+    clamped_rows = ~few & (report["model_price_per_unit"] > 0)
     assert clamped_rows.any(), "no product went through the clamp; the check would prove nothing"
     floor = report["cost_per_unit"] * FLOOR_FACTOR
     upper = np.maximum(report["market_p75_found"], floor)

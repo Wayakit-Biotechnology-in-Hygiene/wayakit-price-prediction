@@ -314,7 +314,11 @@ def prepare_wayakit(to_predict, report, quotes, subindustry):
 
     report = report.copy()
     report['Product_ID'] = report['Product_ID'].astype('string').str.strip()
-    report_cols = ['Product_ID', 'cost_per_unit', 'predicted_price', 'predicted_price_per_unit',
+    # The model's own price per unit is `model_price_per_unit` since 2026-11-30; older reports
+    # carried it in `predicted_price_per_unit` (now the final price / size).
+    if 'model_price_per_unit' not in report:
+        report['model_price_per_unit'] = report['predicted_price_per_unit']
+    report_cols = ['Product_ID', 'cost_per_unit', 'predicted_price', 'model_price_per_unit',
                    'market_min_found', 'market_max_found', 'competitors_count', 'clamped_to_market',
                    'volume_outside_market']
     # Repeated SKUs (finding 12, bug 7) repeat identical report rows: keep the first one.
@@ -360,7 +364,7 @@ def build_wayakit_table(wayakit, by_type):
         cost, price, quote = p['cost'], p['predicted_price'], p['median_quote']
         floor = round(cost * MARGIN_FLOOR, 2) if pd.notna(cost) else np.nan
         comp_median = s['median_after_trim'] if s is not None else None
-        model_ppu, final_ppu = p['predicted_price_per_unit'], p['pred_price_per_unit']
+        model_ppu, final_ppu = p['model_price_per_unit'], p['pred_price_per_unit']
         clamped = pd.notna(p['clamped_to_market']) and bool(p['clamped_to_market'])
         if not clamped:
             clamp_direction = 'none'
@@ -383,7 +387,7 @@ def build_wayakit_table(wayakit, by_type):
             'volume_outside_market': p['volume_outside_market'],
             'cost': cost,
             'margin_floor_price': floor,
-            'model_price_per_unit': p['predicted_price_per_unit'],
+            'model_price_per_unit': p['model_price_per_unit'],
             'predicted_price': price,
             'predicted_price_per_unit': round(p['pred_price_per_unit'], 2) if pd.notna(p['pred_price_per_unit']) else None,
             'comp_median_per_unit_after_trim': comp_median,

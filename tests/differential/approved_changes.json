@@ -10,5 +10,24 @@
     "date": "2026-11-17",
     "approved_by": "Mafer"
   },
-  "changes": []
+  "changes": [
+    {
+      "file": "ml_model/wayakit_prediction_report.csv",
+      "type": "value_changed",
+      "column": "predicted_price_per_unit",
+      "expected_cells": 304,
+      "reason": "The uploaded price per unit is now the final predicted_price / size (after the band, brake, sibling cap, margin floor and family rule) instead of the model's raw price; 157 real changes and 147 of 0.01 from rounding the final price first. predicted_price is unchanged.",
+      "date": "2026-11-30",
+      "approved_by": "Mafer"
+    },
+    {
+      "file": "ml_model/wayakit_prediction_report.csv",
+      "type": "column_added",
+      "column": "model_price_per_unit",
+      "expected_cells": 1,
+      "reason": "The model's raw price per unit moves to its own report column (not uploaded), used by pets_diagnosis.py.",
+      "date": "2026-11-30",
+      "approved_by": "Mafer"
+    }
+  ]
 }
