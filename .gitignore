@@ -62,7 +62,7 @@ db.sqlite3
 db.sqlite3-journal
 
 # Flask stuff:
-instance/
+/instance/
 .webassets-cache
 
 # Scrapy stuff:
@@ -184,3 +184,11 @@ cython_debug/
 
 # Chrome profile for Mercado Libre scraper
 chrome_profile_ml/
+
+# Local data (copies from the instance for diagnosis); never in the repo
+data/
+.claude/state/
+.claude/settings.local.json
+
+# Pipeline state on the instance (run mode, previous Odoo suggestion IDs); never in the repo
+logs/

@@ -1,0 +1,33 @@
+{
+  "_description": "Approved differences between the base ref (PI_BASE_REF, default origin/server-improvement) and the working tree in the ML flow outputs. An entry is only added with Mafer's OK. Required: file, type, reason, date (YYYY-MM-DD), approved_by (exactly \"Mafer\") and expected_cells (integer ≥ 1: how many differences the entry covers; if it covers more or fewer, the test fails). column is required for value_changed, column_added and column_removed, and is not allowed in row_* or row_count. Optional filters, only for value_changed and row_* of the report: key ('<Product_ID>#<n>', n = occurrence number of the ID, starting at 0) and subindustry (exact value of the subindustry column). Types: value_changed, row_added, row_removed, column_added, column_removed (report); row_count, column_added, column_removed (competitor_*_processed.csv and wayakit_products_to_predict_odoo.csv). No other fields are accepted. Once the base already includes the change, the entry stops covering cells and must be removed.",
+  "_example": {
+    "file": "ml_model/wayakit_prediction_report.csv",
+    "type": "value_changed",
+    "column": "predicted_price",
+    "subindustry": "Pets",
+    "expected_cells": 12,
+    "reason": "Example: the Pets price fix changes the price of 12 products in that subindustry.",
+    "date": "2026-11-17",
+    "approved_by": "Mafer"
+  },
+  "changes": [
+    {
+      "file": "ml_model/wayakit_prediction_report.csv",
+      "type": "value_changed",
+      "column": "predicted_price_per_unit",
+      "expected_cells": 304,
+      "reason": "The uploaded price per unit is now the final predicted_price / size (after the band, brake, sibling cap, margin floor and family rule) instead of the model's raw price; 157 real changes and 147 of 0.01 from rounding the final price first. predicted_price is unchanged.",
+      "date": "2026-11-30",
+      "approved_by": "Mafer"
+    },
+    {
+      "file": "ml_model/wayakit_prediction_report.csv",
+      "type": "column_added",
+      "column": "model_price_per_unit",
+      "expected_cells": 1,
+      "reason": "The model's raw price per unit moves to its own report column (not uploaded), used by pets_diagnosis.py.",
+      "date": "2026-11-30",
+      "approved_by": "Mafer"
+    }
+  ]
+}
