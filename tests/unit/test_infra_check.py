@@ -1425,6 +1425,8 @@ def _deploy_trust(condition=None, principal=None, action=None):
                                 "StringLike": {SUB: "repo:*"}}), id="extra-stringlike"),
     pytest.param(_deploy_trust({"StringEquals": {AUD: config.GITHUB_OIDC_AUDIENCE, SUB: config.DEPLOY_OIDC_SUBJECT.replace(
         "refs/heads/main", "refs/heads/server-improvement")}}), id="other-branch"),
+    pytest.param(_deploy_trust({"StringEquals": {AUD: config.GITHUB_OIDC_AUDIENCE, SUB:
+        f"repo:{config.GITHUB_ORG}/{config.GITHUB_REPO}:ref:refs/heads/main"}}), id="mutable-subject"),
     pytest.param(_deploy_trust({"StringEquals": {AUD: config.GITHUB_OIDC_AUDIENCE, SUB: [
         config.DEPLOY_OIDC_SUBJECT, f"repo:{config.GITHUB_ORG}/{config.GITHUB_REPO}:pull_request"]}}), id="two-subjects"),
     pytest.param(_deploy_trust({"StringEquals": {SUB: config.DEPLOY_OIDC_SUBJECT}}), id="no-aud"),
