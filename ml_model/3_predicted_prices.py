@@ -243,7 +243,12 @@ def generate_predictions(df_wayakit, model_vol, model_unit, vol_cols, unit_cols,
 
     `previous_price` is the previous row's `predicted_price` (NaN without one) and
     `stability_limited` is True when the brake changed the price per unit (steps 4 and 5 may still
-    change the final price). `predicted_price_per_unit` stays the model's own price per unit.
+    change the final price).
+
+    `predicted_price_per_unit` is the final price per liter or per piece: `predicted_price` / size,
+    rounded to the cent, after every step above (uploaded to Odoo next to the suggested price; 0
+    without a size). `model_price_per_unit` is the model's own price per unit from step 1, before
+    any rule (report only, for the review and `pets_diagnosis.py`; never uploaded; 2026-11-30).
 
     A product without a size (no-size parent templates) gets the floor and `has_size` False; the
     upload skips it. `low_confidence` is True when the price comes from the model alone (fewer
@@ -357,7 +362,9 @@ def generate_predictions(df_wayakit, model_vol, model_unit, vol_cols, unit_cols,
             'subindustry': row.get('subindustry', 'N/A'), 'industry': row.get('industry', 'N/A'),
             'volume': market['volume'],
             'cost_per_unit': cost, 'predicted_price': final_price,
-            'predicted_price_per_unit': round(item['model_pu'], 2), 'porcentaje_de_ganancia': round(profit_margin, 2),
+            'predicted_price_per_unit': round(final_price / size, 2) if item['kind'] is not None else 0.0,
+            'model_price_per_unit': round(item['model_pu'], 2),
+            'porcentaje_de_ganancia': round(profit_margin, 2),
             'model_confidence': item['confidence'],
             'market_min_found': market['market_min_found'],
             'market_max_found': market['market_max_found'],
