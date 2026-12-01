@@ -81,7 +81,15 @@ GITHUB_OIDC_AUDIENCE = "sts.amazonaws.com"
 GITHUB_ORG = "Wayakit-Biotechnology-in-Hygiene"
 GITHUB_REPO = "wayakit-price-prediction"
 DEPLOY_BRANCH = "main"  # Mafer, 2026-11-18: production branch at the end of the project
-DEPLOY_OIDC_SUBJECT = f"repo:{GITHUB_ORG}/{GITHUB_REPO}:ref:refs/heads/{DEPLOY_BRANCH}"
+# GitHub's numeric IDs of the organization and the repository (public; not secrets). The repo uses
+# GitHub's immutable OIDC subject (`use_immutable_subject`, found 2026-12-01 when the first deploy
+# failed with "Not authorized to perform sts:AssumeRoleWithWebIdentity"): the `sub` claim carries
+# `<org>@<org id>/<repo>@<repo id>`, so a deleted and re-created repo with the same name cannot
+# assume the role. Read them with `gh api repos/<org>/<repo>/actions/oidc/customization/sub`.
+GITHUB_ORG_ID = 344936205
+GITHUB_REPO_ID = 1077140649
+DEPLOY_OIDC_SUBJECT = (f"repo:{GITHUB_ORG}@{GITHUB_ORG_ID}/{GITHUB_REPO}@{GITHUB_REPO_ID}"
+                       f":ref:refs/heads/{DEPLOY_BRANCH}")
 
 # --- EC2 instance (infra/ec2_instance.py, infra/instance/) --------------------------------------
 INSTANCE_NAME = "wayakit-app-server"  # Name tag; the instance ID is resolved at run time
