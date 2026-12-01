@@ -36,7 +36,8 @@ TYPES = ["T0", "T1", "T2", "T3"]
 SUBINDUSTRIES = ["Home", "Pets"]
 # Report column names come from production (`porcentaje_de_ganancia` is part of the CSV contract).
 NUMERIC_COLUMNS = [
-    "predicted_price", "predicted_price_per_unit", "porcentaje_de_ganancia", "model_confidence",
+    "predicted_price", "predicted_price_per_unit", "model_price_per_unit", "porcentaje_de_ganancia",
+    "model_confidence",
     "market_min_found", "market_max_found", "competitors_count", "market_median_found",
     "market_p75_found",
 ]
@@ -206,6 +207,21 @@ def _assert_family_rule(product_list, report):
             assert smaller and big_row.predicted_price == max(smaller), (big, big_row, smaller)
 
 
+def _assert_per_unit_is_the_final_price_over_size(product_list, report):
+    """2026-11-30: the uploaded price per unit is the final price / size, rounded to the cent, so
+    `predicted_price_per_unit` x size is the suggested price (within the rounding: half a cent
+    per liter or piece); 0 without a size. `model_price_per_unit` is the model's own price."""
+    for product, (_, row) in zip(product_list, report.iterrows()):
+        column, size = _size(product)
+        per_unit, price = row["predicted_price_per_unit"], row["predicted_price"]
+        if column is None:
+            assert per_unit == 0.0 and row["model_price_per_unit"] == 0.0, (product, row.to_dict())
+            continue
+        assert row["model_price_per_unit"] == round(product["model_price"], 2), (product, row.to_dict())
+        assert abs(per_unit - price / size) <= 0.005 + 1e-9 * max(1.0, per_unit), (product, row.to_dict())
+        assert abs(per_unit * size - price) <= 0.005 * size + 1e-9 * max(1.0, price), (product, row.to_dict())
+
+
 # None: artifacts from before 2026-11-25 (no elasticity file); a bare b (the first file format);
 # or {channel: b, '': pooled b}, possibly without one of the channels; b in 2_train's clipped range.
 ELASTICITIES = st.one_of(
@@ -232,6 +248,7 @@ def test_margin_floor_and_market_band(product_list, vol_market, unit_market, tre
     assert (report["low_confidence"] == (report["competitors_count"] < 3)).all()
 
     _assert_family_rule(product_list, report)
+    _assert_per_unit_is_the_final_price_over_size(product_list, report)
     for product, (_, row) in zip(product_list, report.iterrows()):
         cost = product["Unit_cost_SAR"]
         floor = cost * FLOOR_FACTOR
@@ -710,7 +727,8 @@ def test_the_model_moves_at_most_15_percent_when_the_market_did_not_change(new, 
     assert bool(row["stability_limited"]) == (new != expected)
     assert row["previous_price"] == 100.0 and not row["clamped_to_market"]
     assert row["porcentaje_de_ganancia"] == pytest.approx(round((expected - 10.0) / 10.0 * 100, 2))
-    assert row["predicted_price_per_unit"] == new  # the model's own price per unit, as generated
+    assert row["predicted_price_per_unit"] == expected  # the final price per liter (size 1 L)
+    assert row["model_price_per_unit"] == new  # the model's own price per unit, as generated
 
 
 @pytest.mark.parametrize("change", [
@@ -957,6 +975,7 @@ def test_the_brake_chained_through_generate_predictions(product_list, vol_market
                     or any(abs(price - edge) <= tolerance for edge in edges)), (product, row.to_dict(), last)
 
     _assert_family_rule(second_list, report)
+    _assert_per_unit_is_the_final_price_over_size(second_list, report)
     # (1) Sibling invariant on the final prices: a SKU above its market's size range costs, per
     # unit, at most what a smaller sibling inside the range costs (unless the floor or the family
     # rule sets its price).

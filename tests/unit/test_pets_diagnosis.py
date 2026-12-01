@@ -183,6 +183,26 @@ def test_wayakit_products_position_floor_and_quotes(tmp_path, monkeypatch):
     assert "# Pets diagnosis (F5)" in report and "| FP-PET-2 |" in report
 
 
+def test_the_model_price_per_unit_comes_from_its_own_column_in_new_reports(tmp_path, monkeypatch):
+    """Since 2026-11-30 the report's `predicted_price_per_unit` is the final price / size and the
+    model's own price is `model_price_per_unit`: the clamp direction compares the final price per
+    unit with the model's (older reports, as in _build_data_dir, carry the model's price in
+    `predicted_price_per_unit`)."""
+    data = _build_data_dir(tmp_path, monkeypatch)
+    path = data / "ml_model/wayakit_prediction_report.csv"
+    report = pd.read_csv(path)
+    report["model_price_per_unit"] = [10.0, 100.0, 0.0, 42.86]  # FP-PET-1: model 10/L, final 13 / 0.5 = 26/L
+    report["predicted_price_per_unit"] = [26.0, 100.0, 0.0, 42.86]
+    report["clamped_to_market"] = [True, False, False, False]
+    _write(report, path)
+    code, out = _run(data, tmp_path)
+    assert code == 0
+    small = pd.read_csv(out / "pets_wayakit_products.csv").set_index("Product_ID").loc["FP-PET-1"]
+    assert small["model_price_per_unit"] == pytest.approx(10.0)
+    assert small["predicted_price_per_unit"] == pytest.approx(26.0)
+    assert small["clamp_direction"] == "up"  # lifted from 10/L to 26/L
+
+
 def test_writes_nothing_inside_the_data_folders(tmp_path, monkeypatch):
     data = _build_data_dir(tmp_path, monkeypatch)
     before = sorted(p.relative_to(data) for p in data.rglob("*"))
