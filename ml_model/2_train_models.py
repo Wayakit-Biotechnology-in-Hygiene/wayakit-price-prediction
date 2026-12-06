@@ -6,6 +6,7 @@ from sklearn.metrics import mean_absolute_error, r2_score, mean_absolute_percent
 import joblib
 import os
 import sys
+from datetime import datetime, timezone
 
 # Add the root directory to the path so log_config can be imported
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -25,6 +26,14 @@ MIN_VOLUME_LITERS = 0.005
 # Market rows (the rows 3_predicted_prices.py computes each SKU's market band from).
 # `is_reference` (F7b): a Saudi reference price, used for the B2C ceiling (see is_saudi_reference).
 MARKET_ROWS_COLUMNS = ['type_of_product', 'price_per_unit', 'size', 'is_reference']
+# Recency weight of Wayakit's own quotes (Mafer, 2026-12-06: give old quotes less weight, import
+# costs are rising). A quote's weight in the RandomForest is 0.5 ** (age in days / half-life), age
+# counted from the run date, so a 6-month-old quote counts half and a 12-month-old one (the edge of
+# the sales window) a quarter. Competitor rows always weigh 1 (they are this run's market).
+# Without an `Order_date` column (sales CSVs before 2026-12-06, frozen test data) every quote
+# weighs 1, as before, with a warning.
+QUOTE_HALF_LIFE_DAYS = 182
+QUOTE_DATE_COLUMN = 'Order_date'
 # Price per liter vs size elasticity b (price_per_liter ~ size ** b), measured on the volumetric
 # competitor rows (Mafer, 2026-11-25). 3_predicted_prices.py uses it to adjust a price per liter
 # to the SKU's size when the market has too few similar-size rows. Clipped to a plausible range;
@@ -81,6 +90,35 @@ def prepare_wayakit_training_data(df_quotes_raw, df_wayakit_products):
     
     logger.info(f"✅ Prepared {len(df_wayakit_train_base)} Wayakit quotations.")
     return df_wayakit_train_base
+
+def quote_recency_weights(order_dates, reference_date, half_life_days=QUOTE_HALF_LIFE_DAYS):
+    """Weight of each quote: 0.5 ** (age_days / half_life_days), age from `reference_date`.
+
+    A date after `reference_date` counts as age 0 (weight 1). A missing or unreadable date is an
+    error: a quote that cannot be dated must not silently get full weight.
+    """
+    dates = pd.to_datetime(pd.Series(order_dates), errors='coerce', format='mixed')
+    if dates.isna().any():
+        bad = pd.Series(order_dates)[dates.isna()].iloc[0]
+        raise ValueError(f"{int(dates.isna().sum())} quote(s) without a readable {QUOTE_DATE_COLUMN} (e.g. {bad!r}).")
+    age_days = (pd.Timestamp(reference_date).normalize() - dates.dt.normalize()).dt.days.clip(lower=0)
+    return np.power(0.5, age_days.to_numpy(dtype=float) / float(half_life_days))
+
+
+def add_quote_weights(df_wayakit, reference_date):
+    """`df_wayakit` with a `sample_weight` column (see QUOTE_HALF_LIFE_DAYS)."""
+    out = df_wayakit.copy()
+    if QUOTE_DATE_COLUMN not in out.columns:
+        logger.warning(f"No '{QUOTE_DATE_COLUMN}' column in the quotes: every quote weighs 1 (no recency weighting).")
+        out['sample_weight'] = 1.0
+        return out
+    out['sample_weight'] = quote_recency_weights(out[QUOTE_DATE_COLUMN].tolist(), reference_date)
+    if len(out):
+        logger.info(f"Quote recency weights (half-life {QUOTE_HALF_LIFE_DAYS} days, reference "
+                    f"{pd.Timestamp(reference_date).date()}): min {out['sample_weight'].min():.2f}, "
+                    f"median {out['sample_weight'].median():.2f}, max {out['sample_weight'].max():.2f}.")
+    return out
+
 
 def drop_implausible_sizes(df_vol):
     """Drops volumetric competitor rows of 5 mL or less (MIN_VOLUME_LITERS), before any quantile."""
@@ -257,14 +295,29 @@ def build_market_rows(df_comp_cleaned, metric_col, size_col):
     }, columns=MARKET_ROWS_COLUMNS)
 
 
-def train_and_evaluate(X, y, label):
-    """Trains a RandomForest, logs 80/20 holdout metrics and returns the final model trained on all the data."""
+def train_and_evaluate(X, y, label, sample_weight=None):
+    """Trains a RandomForest, logs 80/20 holdout metrics and returns the final model trained on all the data.
+
+    `sample_weight` (one per row, or None) is passed to both fits; when every weight is 1 it is
+    dropped, so the models are exactly those of an unweighted fit.
+    """
     # min_samples_leaf=1 and extended features chosen by holdout with real data (Jul 2026):
     # volumetric MAPE 60%->44% and MAE on Wayakit rows 27.4->16.3 SAR vs the previous config.
     rf_params = dict(n_estimators=300, random_state=42, min_samples_leaf=1, oob_score=True, n_jobs=-1)
 
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
-    eval_model = RandomForestRegressor(**rf_params).fit(X_train, y_train)
+    if sample_weight is not None:
+        sample_weight = np.asarray(sample_weight, dtype=float)
+        if len(sample_weight) != len(y):
+            raise ValueError(f"{label}: {len(sample_weight)} weights for {len(y)} rows.")
+        if np.all(sample_weight == 1.0):
+            sample_weight = None
+    if sample_weight is None:
+        X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+        w_train = None
+    else:
+        X_train, X_test, y_train, y_test, w_train, _ = train_test_split(
+            X, y, sample_weight, test_size=0.2, random_state=42)
+    eval_model = RandomForestRegressor(**rf_params).fit(X_train, y_train, sample_weight=w_train)
     y_pred = eval_model.predict(X_test)
     logger.info(
         f"📊 Holdout metrics ({label}): "
@@ -273,7 +326,7 @@ def train_and_evaluate(X, y, label):
         f"MAPE={mean_absolute_percentage_error(y_test, y_pred) * 100:.1f}%"
     )
 
-    final_model = RandomForestRegressor(**rf_params).fit(X, y)
+    final_model = RandomForestRegressor(**rf_params).fit(X, y, sample_weight=sample_weight)
     logger.info(f"📊 OOB R² ({label}, final model): {final_model.oob_score_:.3f}")
     return final_model
 
@@ -299,16 +352,18 @@ def save_market_stats(vol_rows, unit_rows, model_dir):
     joblib.dump(market_stats(unit_rows), os.path.join(model_dir, 'unit_market_stats.joblib'))
     logger.info("✅ Market rows and stats saved.")
 
-def main():
+def main(today=None):
     """
     Orchestrates the entire training process: loading, preparation,
     training and saving models. Errors propagate: the `__main__` block logs them and exits with 1.
+    `today` (the reference date of the quote recency weights) defaults to the run date (UTC).
     """
     # Data loading
     df_quotes, df_products, df_vol_comp, df_unit_comp = load_training_data()
 
     # Wayakit data preparation
     df_wayakit_base = prepare_wayakit_training_data(df_quotes, df_products)
+    df_wayakit_base = add_quote_weights(df_wayakit_base, today or datetime.now(timezone.utc).date())
 
     # Trimming per type (not for small types), after dropping implausible sizes and collapsing
     # identical variants (one competitor product, one row).
@@ -328,7 +383,7 @@ def main():
     df_wayakit_vol_train['price_per_liter'] = df_wayakit_vol_train['approved_quote_price'] / df_wayakit_vol_train['volume_liters']
     df_wayakit_vol_train['price_sar'] = df_wayakit_vol_train['approved_quote_price']
     df_wayakit_vol_train['unit_of_measurement'] = np.where(df_wayakit_vol_train['volume_liters'] < 1, 'ml', 'l')
-    df_wayakit_vol_train_final = df_wayakit_vol_train[cols_vol].dropna(subset=['price_per_liter'])
+    df_wayakit_vol_train_final = df_wayakit_vol_train[cols_vol + ['sample_weight']].dropna(subset=['price_per_liter'])
 
 
     df_wayakit_unit_train = df_wayakit_base[df_wayakit_base['Pack_quantity_Units'] > 0].copy()
@@ -336,11 +391,14 @@ def main():
     df_wayakit_unit_train['price_sar'] = df_wayakit_unit_train['approved_quote_price']
     df_wayakit_unit_train['total_quantity'] = pd.to_numeric(df_wayakit_unit_train['Pack_quantity_Units'])
     df_wayakit_unit_train['unit_of_measurement'] = 'units'
-    df_wayakit_unit_train_final = df_wayakit_unit_train[cols_unit].dropna(subset=['price_per_item'])
+    df_wayakit_unit_train_final = df_wayakit_unit_train[cols_unit + ['sample_weight']].dropna(subset=['price_per_item'])
 
 
-    df_train_vol = pd.concat([df_vol_comp_cleaned[cols_vol], df_wayakit_vol_train_final], ignore_index=True)
-    df_train_unit = pd.concat([df_unit_comp_cleaned[cols_unit], df_wayakit_unit_train_final], ignore_index=True)
+    # Competitor rows weigh 1; Wayakit quotes carry their recency weight (add_quote_weights).
+    df_train_vol = pd.concat([df_vol_comp_cleaned[cols_vol].assign(sample_weight=1.0), df_wayakit_vol_train_final],
+                             ignore_index=True)
+    df_train_unit = pd.concat([df_unit_comp_cleaned[cols_unit].assign(sample_weight=1.0), df_wayakit_unit_train_final],
+                              ignore_index=True)
     
     logger.info(f"Total data for volumetric training: {len(df_train_vol)} rows.")
     logger.info(f"Total data for unit training: {len(df_train_unit)} rows.")
@@ -352,11 +410,13 @@ def main():
 
     features_vol = ['volume_liters'] + cat_features
     X_vol_encoded = pd.get_dummies(df_train_vol[features_vol].fillna('Desconocido'), columns=cat_features, drop_first=True)
-    model_vol = train_and_evaluate(X_vol_encoded, df_train_vol['price_per_liter'], 'volumetric')
+    model_vol = train_and_evaluate(X_vol_encoded, df_train_vol['price_per_liter'], 'volumetric',
+                                   sample_weight=df_train_vol['sample_weight'])
 
     features_unit = ['total_quantity'] + cat_features
     X_unit_encoded = pd.get_dummies(df_train_unit[features_unit].fillna('Desconocido'), columns=cat_features, drop_first=True)
-    model_unit = train_and_evaluate(X_unit_encoded, df_train_unit['price_per_item'], 'unit')
+    model_unit = train_and_evaluate(X_unit_encoded, df_train_unit['price_per_item'], 'unit',
+                                    sample_weight=df_train_unit['sample_weight'])
 
     model_dir = 'ml_model/trained_models'
     os.makedirs(model_dir, exist_ok=True)

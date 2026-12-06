@@ -82,7 +82,7 @@ The step names below are what the log and the failure alert show (`run_pipeline.
 | `5. (Re)Fetch products from Odoo` | `python ml_model/odoo_api_products.py` again, **only if** `ml_model/wayakit_products.csv` is missing |
 | `6. Preprocess competitor data` | `timeout 1h python ml_model/1a_preprocess_data.py` |
 | `7. Prepare Wayakit data` | `timeout 1h python ml_model/1b_preprocess_data.py --run_mode full` (the script keeps its `--run_mode` option; the pipeline always passes `full`) |
-| `8. Train ML models` | `timeout 1h python ml_model/2_train_models.py` |
+| `8. Train ML models` | `timeout 1h python ml_model/2_train_models.py`. Since 2026-12-06 each Wayakit quote weighs `0.5 ** (age in days / 182)` from the run date in both RandomForests (competitor rows weigh 1); the log shows `Quote recency weights (half-life 182 days, …)`. A quotes CSV without `Order_date` logs a warning and trains unweighted, as before |
 | `9. Generate predictions` | `timeout 1h python ml_model/3_predicted_prices.py` |
 | `10. Upload suggestions to Odoo` | `timeout 1h python ml_model/odoo_api_price_suggestion.py --run_mode full` (safe order since F2, see [Re-uploading suggestions](#re-uploading-suggestions)) |
 
@@ -112,7 +112,7 @@ After the F4 rollout the repo root on the instance is the release folder the `/h
 | `scraper/competitors_complete.csv` | `scraper/main.py` (replaced only when the run succeeds, since F2) | 3 |
 | `scraper/competitors_complete.tmp.csv` | `scraper/main.py` while it runs; left behind on failure for diagnosis (since F2) | 3 |
 | `scraper/coverage_report.csv` | `scraper/main.py`, at the end of every run, also on error (since F2; see [Coverage report](#coverage-report)) | 3 |
-| `ml_model/wayakit_cotizations.csv` | `odoo_api_cotizations.py` | 4a |
+| `ml_model/wayakit_cotizations.csv` (`Product_ID, Description, approved_quote_price`; since 2026-12-06 also `Order_date`, the `YYYY-MM-DD` date of the line's `sale.order`, read in a second call, for the quote recency weights of step 8) | `odoo_api_cotizations.py` | 4a |
 | `ml_model/competitor_products_from_odoo.csv` (since F7b with a last column, `Source channel`: the raw `product_channel`, `retail` / `ecommerce` / `b2b`) | `odoo_api_competitor_products.py` | 4b |
 | `ml_model/competitor_volumetric_processed.csv`, `competitor_unit_processed.csv` | `1a_preprocess_data.py` | 6 |
 | `ml_model/wayakit_products_to_predict_odoo.csv` | `1b_preprocess_data.py` | 7 |

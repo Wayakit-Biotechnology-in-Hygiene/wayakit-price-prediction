@@ -18,6 +18,9 @@ versions must send the same `execute_kw` query (against a pre-F2 base, the sales
 Since 2026-11-29 the sales and competitor readers also look up the KSA company (`res.company`) and
 filter by it; against a base without that filter, the lookup and the `company_id` condition are the
 only other intended differences (`_without_company_filter`).
+Since 2026-12-06 the sales reader also asks for `order_id`, reads the orders' `date_order` in a second
+call (`sale.order` `read`) and writes it as a last column, `Order_date`; against a base without it,
+those are the only other intended differences (`_without_order_dates`).
 Modules shared by both versions (`pi_odoo`, `log_config`, ...) come from the working tree.
 
 If the base ref does not exist locally the test FAILS (`git fetch origin`), as the ML differential.
@@ -78,7 +81,26 @@ class FakeModels:
         self.calls.append((model, method, json.loads(json.dumps(args)), kwargs))
         if model == "res.company":
             return [{"id": KSA_COMPANY_ID, "name": "Fake KSA Co", "currency_id": [153, "SAR"]}]
+        if (model, method) == ("sale.order", "read"):
+            return [{"id": i, "date_order": FAKE_ORDER_DATE} for i in args[0]]
         return [dict(r) for r in self.records]
+
+
+FAKE_ORDER_DATE = "2026-11-02 09:15:00"
+
+
+def _without_order_dates(calls: list) -> list:
+    """`calls` without the final `sale.order` `read` and without `order_id` in the sale lines'
+    fields. Asserts the new version did read the dates of the lines' orders."""
+    assert calls[-1][:2] == ("sale.order", "read"), calls
+    assert calls[-1][3] == {"fields": ["date_order"]}, calls[-1]
+    out = []
+    for model, method, args, kwargs in calls[:-1]:
+        if model == "sale.order.line":
+            assert "order_id" in kwargs["fields"], kwargs
+            kwargs = dict(kwargs, fields=[f for f in kwargs["fields"] if f != "order_id"])
+        out.append((model, method, args, kwargs))
+    return out
 
 
 def _without_company_filter(calls: list, company_condition: list) -> list:
@@ -241,6 +263,7 @@ sale_line = st.fixed_dictionaries({
         lambda t: f"[{t[0]}] {t[1]}"),
     "product_uom_qty": st.floats(min_value=0.5, max_value=1e4, allow_nan=False).map(lambda x: round(x, 2)),
     "price_subtotal": st.floats(min_value=0.01, max_value=1e6, allow_nan=False).map(lambda x: round(x, 2)),
+    "order_id": st.tuples(st.integers(1, 50), text).map(list),
 })
 
 
@@ -272,7 +295,9 @@ def test_sales_csv_is_identical_to_base_and_only_the_window_changes(records):
     # difference is the date window (pre-F2 base: fixed 2025; new: rolling 12 months up to `today`;
     # an F2-shaped base gets the same `today`, so its window must match too).
     base_calls, new_calls = _compare("ml_model/odoo_api_cotizations.py", "ml_model/wayakit_cotizations.csv",
-                                     records, today=date(2026, 11, 17))
+                                     records, added_last_column="Order_date", today=date(2026, 11, 17))
+    if not any(c[0] == "sale.order" for c in base_calls):  # base before 2026-12-06: no order dates
+        new_calls = _without_order_dates(new_calls)
     if not _base_filters_by_company(base_calls):  # base before 2026-11-29: unfiltered
         new_calls = _without_company_filter(new_calls, ["company_id", "=", KSA_COMPANY_ID])
     else:
