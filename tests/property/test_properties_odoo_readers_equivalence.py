@@ -116,6 +116,20 @@ def _without_company_filter(calls: list, company_condition: list) -> list:
     return out
 
 
+def _without_date_cutoff(calls: list) -> list:
+    """`calls` without the competitor.product date cutoff (2026-12-06: records before
+    `MIN_COMPETITOR_DATE` are not read). Asserts the new version added it to the domain."""
+    cutoff = ["|", ["date", "=", False], ["date", ">=", "2024-01-01"]]
+    out = []
+    for model, method, args, kwargs in calls:
+        if model == "competitor.product":
+            domain = args[0]
+            assert domain[-3:] == cutoff, (model, domain)
+            args = [domain[:-3], *args[1:]]
+        out.append((model, method, args, kwargs))
+    return out
+
+
 def _without_fields(calls: list, fields: tuple) -> list:
     """`calls` with `fields` removed from every `fields` kwarg (columns added on purpose).
     Asserts the new version did ask for all of them."""
@@ -323,6 +337,8 @@ def test_competitor_products_csv_is_identical_to_base(records):
         new_calls = _without_company_filter(new_calls, ["company_id", "in", [KSA_COMPANY_ID, False]])
     # 2026-12-06: the per-SKU competitor lines need each row's name, source and link.
     new_calls = _without_fields(new_calls, ("name", "source", "link"))
+    # 2026-12-06: competitor prices dated before 2024 are not read (the fake Odoo ignores the domain).
+    new_calls = _without_date_cutoff(new_calls)
     assert new_calls == base_calls, "the competitor.product query changed"
 
 

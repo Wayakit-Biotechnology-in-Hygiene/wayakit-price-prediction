@@ -170,7 +170,16 @@ def test_competitor_products_read_only_the_ksa_company_or_no_company(tmp_path):
     session = OdooSession(models=models, db="FAKE-db", uid=1, api_token="FAKE-token")
     assert m.main(["--output", str(tmp_path / "c.csv")], session=session) == 0
     assert models.calls == [("res.company", "search_read"), ("competitor.product", "search_read")]
-    assert models.args[1][0] == [["company_id", "in", [7, False]]]
+    assert models.args[1][0][0] == ["company_id", "in", [7, False]]
+
+
+def test_competitor_products_dated_before_the_cutoff_are_not_read():
+    """Mafer, 2026-12-06: the 2020 prices must not count; undated records are still read."""
+    m = load_module("ml_model/odoo_api_competitor_products.py")
+    assert m.MIN_COMPETITOR_DATE == "2024-01-01"
+    assert m.build_domain(7) == [["company_id", "in", [7, False]],
+                                 "|", ["date", "=", False], ["date", ">=", "2024-01-01"]]
+    assert m.build_domain(7, "2025-06-01")[-1] == ["date", ">=", "2025-06-01"]
 
 
 def test_products_read_has_no_company_filter_because_product_master_has_no_company():

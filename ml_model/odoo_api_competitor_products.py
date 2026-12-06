@@ -4,6 +4,9 @@ ml_model/competitor_products_from_odoo.csv.
 Only records of the KSA company, or with no company, are read (`company_id`, from
 `pi_odoo.get_ksa_company`): the Odoo user also sees the Mexico and Colombia companies (2026-11-29).
 
+Since 2026-12-06 (Mafer: old competitor prices must not count) records dated before `MIN_COMPETITOR_DATE`
+are not read; records with no date are still read. Nothing is deleted in Odoo.
+
 Importing this module does not read secrets or connect to Odoo: that happens in `main()`.
 `fetch_competitor_products()` takes an `OdooSession` (pi_odoo) so tests can pass a fake `models`.
 Any failure (secrets, authentication, query, 0 records, write) exits with code 1.
@@ -82,15 +85,23 @@ SOURCE_CHANNEL_COLUMN = 'Source channel'
 IDENTITY_COLUMNS = {'name': 'Product name', 'source': 'Source', 'link': 'Link'}
 
 
-def build_domain(company_id: int) -> list:
-    """`competitor.product` domain: records of the KSA company or with no company set."""
-    return [['company_id', 'in', [company_id, False]]]
+# Competitor prices dated before this day are ignored (Mafer, 2026-12-06: 86 KSA records are from 2020,
+# 2 from 2022 and 2023). ISO date, compared by Odoo as a date.
+MIN_COMPETITOR_DATE = '2024-01-01'
 
 
-def fetch_competitor_products(session: OdooSession, company_id: int) -> list:
-    """Reads the KSA company's `competitor.product` records (one `search_read` call)."""
-    logger.info(f"Searching records in Odoo model '{MODEL_NAME}' of company id {company_id}...")
-    records = session.execute(MODEL_NAME, 'search_read', build_domain(company_id), fields=FIELDS_TO_GET)
+def build_domain(company_id: int, min_date: str = MIN_COMPETITOR_DATE) -> list:
+    """`competitor.product` domain: records of the KSA company or with no company set, dated
+    `min_date` or later (records with no date are kept: nothing to judge them by)."""
+    return [['company_id', 'in', [company_id, False]],
+            '|', ['date', '=', False], ['date', '>=', min_date]]
+
+
+def fetch_competitor_products(session: OdooSession, company_id: int, min_date: str = MIN_COMPETITOR_DATE) -> list:
+    """Reads the KSA company's `competitor.product` records dated `min_date` or later (one `search_read` call)."""
+    logger.info(f"Searching records in Odoo model '{MODEL_NAME}' of company id {company_id} "
+                f"dated {min_date} or later...")
+    records = session.execute(MODEL_NAME, 'search_read', build_domain(company_id, min_date), fields=FIELDS_TO_GET)
     logger.info(f"{len(records)} competitor products found.")
     return records
 
