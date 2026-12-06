@@ -27,6 +27,13 @@ MIN_SIZE_MATCHES = 3           # fewer similar-size rows -> the band uses every 
 # model keep using every competitor row. B2B SKUs are not affected.
 MIN_REFERENCE_ROWS = 3
 CEILING_QUANTILE = 0.75        # the ceiling is the p75 per liter / per piece x the SKU's size
+# Ceiling per channel (Mafer, 2026-12-06, decision card "B2C p75, B2B p60"): the uploaded price is
+# Odoo's Spark tier (the top of the ladder) and in B2B the lower tiers drop 10 to 25 margin points
+# from it, so a p60 Spark keeps the large B2B customers under the market median. B2C keeps the p75
+# (of the Saudi reference prices when there are enough, F7b). Any other channel: CEILING_QUANTILE.
+# The band key and report column keep the name `p75` / `market_p75_found`: they hold the channel's
+# ceiling, and `ceiling_quantile` in the report says which quantile it is.
+CEILING_QUANTILE_BY_CHANNEL = {'B2C': 0.75, 'B2B': 0.60}
 # Size adjustment of the ceiling (Mafer, 2026-11-25: small bottles): only rows LARGER than the SKU
 # are adjusted, up to the SKU's size, and a row counts as at most 4x larger, so the curve is never
 # extrapolated far. Rows smaller than the SKU are taken as they are: adjusting them down too
@@ -149,8 +156,17 @@ def calculate_confidence(model, X):
     confidence = max(0, (1 - (cov * 2))) * 100
     return round(confidence, 2)
 
-def market_band(rows, size, elasticity=None):
+def ceiling_quantile_for(channel):
+    """The ceiling quantile of a channel (CEILING_QUANTILE_BY_CHANNEL, else CEILING_QUANTILE)."""
+    key = channel.strip() if isinstance(channel, str) else channel
+    return CEILING_QUANTILE_BY_CHANNEL.get(key, CEILING_QUANTILE)
+
+
+def market_band(rows, size, elasticity=None, ceiling_quantile=CEILING_QUANTILE):
     """Market band of one SKU from the market rows of its type (price per unit and size columns).
+
+    The key `p75` is the ceiling: the `ceiling_quantile` (p75 by default; p60 for B2B since
+    2026-12-06, see CEILING_QUANTILE_BY_CHANNEL) of the same rows the median uses.
 
     - `count`: rows of the type; `low`: their minimum price per unit; `max`: their maximum;
       `size_min` / `size_max`: their size range.
@@ -180,7 +196,7 @@ def market_band(rows, size, elasticity=None):
     return {
         'count': len(prices), 'low': float(prices.min()), 'max': float(prices.max()),
         'median': float(min(np.quantile(used, 0.5), prices.max())),
-        'p75': float(min(np.quantile(used, CEILING_QUANTILE), prices.max())),
+        'p75': float(min(np.quantile(used, ceiling_quantile), prices.max())),
         'size_min': float(sizes.min()), 'size_max': float(sizes.max()), 'match': match,
     }
 
@@ -300,13 +316,14 @@ def generate_predictions(df_wayakit, model_vol, model_unit, vol_cols, unit_cols,
 
         rows = markets[kind].get(row.get('type_of_product'))
         elasticity = elasticity_for(vol_elasticity, row.get('channel')) if kind == 'volume' else None
-        band = market_band(rows, item['size'], elasticity)
+        quantile = item['ceiling_quantile'] = ceiling_quantile_for(row.get('channel'))
+        band = market_band(rows, item['size'], elasticity, quantile)
         if band is not None:
             band['ceiling_source'] = 'all' if band['count'] >= MIN_COMPETITORS_FOR_CLAMP else ''
             if band['ceiling_source'] and row.get('channel') == 'B2C' and 'is_reference' in rows:
                 reference = rows[rows['is_reference'].fillna(False).astype(bool)]
                 if len(reference) >= MIN_REFERENCE_ROWS:
-                    reference_band = market_band(reference, item['size'], elasticity)
+                    reference_band = market_band(reference, item['size'], elasticity, quantile)
                     # Never trade a similar-size ceiling for an all-sizes one: shelf bottles of
                     # another size would set the wrong price per liter (small packs cost more).
                     if reference_band['match'] == 'size' or band['match'] != 'size':
@@ -388,6 +405,7 @@ def generate_predictions(df_wayakit, model_vol, model_unit, vol_cols, unit_cols,
             'volume_outside_market': item['outside'],
             'market_median_found': round(band['median'] * size, 2) if band else 0.0,
             'market_p75_found': round(band['p75'] * size, 2) if band else 0.0,
+            'ceiling_quantile': item.get('ceiling_quantile', 0.0) if band else 0.0,
             'market_match': band['match'] if band else '',
             'volume_capped': item['capped'],
             'has_size': item['kind'] is not None,

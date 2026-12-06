@@ -49,6 +49,8 @@ MARKET_COLUMNS = ["type_of_product", "price_per_unit", "size", "is_reference"]
 # Size adjustment (2026-11-25): only rows larger than the SKU are adjusted, and a row counts as at most
 # 4 times larger; rows smaller than the SKU are taken as they are.
 MAX_SIZE_RATIO = 4.0
+# Ceiling quantile per channel (Mafer, 2026-12-06, decision card): B2C p75, B2B p60.
+CEILING_Q = {"B2C": 0.75, "B2B": 0.60}
 
 
 def _ratio(size, row_sizes):
@@ -146,18 +148,19 @@ def _run(product_list, vol_market, unit_market, trees, elasticity=None, previous
     )
 
 
-def _p75(rows, size, elasticity=None):
-    """p75 of the similar-size rows when there are 3; else of every row, adjusted to `size` with
-    `elasticity` when it is given (volumetric only, 2026-11-25), the size ratio clipped to [1/4, 1],
-    and capped at the rows' highest price per unit (2026-11-26)."""
+def _p75(rows, size, elasticity=None, q=0.75):
+    """The ceiling (quantile `q`: the channel's, CEILING_Q) of the similar-size rows when there are
+    3; else of every row, adjusted to `size` with `elasticity` when it is given (volumetric only,
+    2026-11-25), the size ratio clipped to [1/4, 1], and capped at the rows' highest price per unit
+    (2026-11-26)."""
     similar = rows[(rows["size"] * 2 >= size) & (rows["size"] <= size * 2)]
     if len(similar) >= 3:
-        return float(np.quantile(similar["price_per_unit"], 0.75))
+        return float(np.quantile(similar["price_per_unit"], q))
     if elasticity is None:
-        return float(np.quantile(rows["price_per_unit"], 0.75))
+        return float(np.quantile(rows["price_per_unit"], q))
     adjusted = rows["price_per_unit"].to_numpy(dtype=float) * _ratio(size, rows["size"]) ** elasticity
     # Audit 2026-11-26 (E3): never above the highest price per unit of the rows.
-    return float(min(np.quantile(adjusted, 0.75), rows["price_per_unit"].max()))
+    return float(min(np.quantile(adjusted, q), rows["price_per_unit"].max()))
 
 
 def _band(product, vol_market, unit_market, elasticity=None):
@@ -184,7 +187,7 @@ def _band(product, vol_market, unit_market, elasticity=None):
                      and (similar_count(reference) >= 3 or similar_count(rows) < 3))
     used = reference if use_reference else rows
     low = rows["price_per_unit"].min()
-    p75 = _p75(used, size, elasticity)
+    p75 = _p75(used, size, elasticity, CEILING_Q[product["channel"]])
     return (len(rows), low, p75, rows["size"].min(), rows["size"].max())
 
 
@@ -469,7 +472,31 @@ def test_b2c_ceiling_comes_from_saudi_reference_prices_when_there_are_three():
     assert b2c["market_median_found"] == pytest.approx(22.0) and b2c["market_match"] == "size"
     assert b2c["market_min_found"] == 5.0  # the floor keeps every row
     assert b2b["ceiling_source"] == "all"
-    assert b2b["predicted_price"] == pytest.approx(float(np.quantile([20, 22, 24, 90, 95, 5], 0.75)))
+    # B2B: the p60 of every row since 2026-12-06 (Mafer, decision card "B2C p75, B2B p60").
+    assert b2b["predicted_price"] == pytest.approx(float(np.quantile([20, 22, 24, 90, 95, 5], 0.60)))
+    assert b2c["ceiling_quantile"] == 0.75 and b2b["ceiling_quantile"] == 0.60
+
+
+def test_b2b_ceiling_is_the_p60_and_b2c_keeps_the_p75():
+    """Same market, same model price: only the channel changes the ceiling (no reference rows)."""
+    prices = [10.0, 12.0, 14.0, 16.0, 18.0]
+    market = _market([("T0", p, 1.0, False) for p in prices])
+    report = prediction.generate_predictions(
+        pd.DataFrame([_product("C", 1.0) | {"channel": "B2C"}, _product("B", 1.0) | {"channel": "B2B"}]),
+        FakeModel([100.0, 100.0], [1.0]), FakeModel([], [1.0]),
+        ["volume_liters"], ["total_quantity"], market, _market([]))
+    b2c, b2b = report.iloc[0], report.iloc[1]
+    assert b2c["predicted_price"] == pytest.approx(float(np.quantile(prices, 0.75))) == b2c["market_p75_found"]
+    assert b2b["predicted_price"] == pytest.approx(float(np.quantile(prices, 0.60))) == b2b["market_p75_found"]
+    assert b2b["predicted_price"] < b2c["predicted_price"]
+    # Still inside the market range the Odoo module checks ([market_min_found, market_max_found]).
+    for row in (b2c, b2b):
+        assert row["market_min_found"] <= row["predicted_price"] <= row["market_max_found"]
+
+
+@pytest.mark.parametrize("channel, expected", [("B2C", 0.75), ("B2B", 0.60), (" B2B ", 0.60), ("", 0.75), (None, 0.75)])
+def test_ceiling_quantile_per_channel(channel, expected):
+    assert prediction.ceiling_quantile_for(channel) == expected
 
 
 def test_two_reference_prices_are_not_enough():
@@ -516,15 +543,15 @@ def _predict(products, model_prices, vol_market, elasticity=B, unit_market=None,
         _market([]) if unit_market is None else unit_market, vol_elasticity=elasticity)
 
 
-def _raw_adjusted_p75(rows, size, b=B):
-    """The size-adjusted p75 before the 2026-11-26 cap."""
+def _raw_adjusted_p75(rows, size, b=B, q=0.75):
+    """The size-adjusted ceiling (quantile `q`, p75 for B2C) before the 2026-11-26 cap."""
     prices, sizes = zip(*rows)
-    return float(np.quantile(np.asarray(prices) * _ratio(size, sizes) ** b, 0.75))
+    return float(np.quantile(np.asarray(prices) * _ratio(size, sizes) ** b, q))
 
 
-def _adjusted_p75(rows, size, b=B):
-    """The size-adjusted p75, capped at the rows' highest price per unit (audit 2026-11-26, E3)."""
-    return min(_raw_adjusted_p75(rows, size, b), max(price for price, _ in rows))
+def _adjusted_p75(rows, size, b=B, q=0.75):
+    """The size-adjusted ceiling, capped at the rows' highest price per unit (audit 2026-11-26, E3)."""
+    return min(_raw_adjusted_p75(rows, size, b, q), max(price for price, _ in rows))
 
 
 def test_a_small_bottle_among_bulk_cans_gets_a_size_adjusted_ceiling():
@@ -535,14 +562,15 @@ def test_a_small_bottle_among_bulk_cans_gets_a_size_adjusted_ceiling():
     market = _market([("T0", p, s, False) for p, s in rows])
     old = _predict([_product("SMALL", 0.7) | {"channel": "B2B"}], [200.0], market, elasticity=None).iloc[0]
     new = _predict([_product("SMALL", 0.7) | {"channel": "B2B"}], [200.0], market).iloc[0]
+    q = CEILING_Q["B2B"]
     assert old["market_match"] == "all"
-    assert old["predicted_price"] == pytest.approx(round(float(np.quantile([12.25, 14.0, 10.0, 11.0], 0.75)) * 0.7, 2))
+    assert old["predicted_price"] == pytest.approx(round(float(np.quantile([12.25, 14.0, 10.0, 11.0], q)) * 0.7, 2))
     # Every can is more than 4 times the SKU's size: each counts as 2.8 L (ratio 1/4), so the
-    # adjusted p75 is the all-rows p75 x 4 ** 0.6, not up to x (0.7 / 20) ** -0.6 (a 1/28 size ratio).
-    all_rows_p75 = float(np.quantile([12.25, 14.0, 10.0, 11.0], 0.75))
-    assert _raw_adjusted_p75(rows, 0.7) == pytest.approx(all_rows_p75 * 4 ** -B)
+    # adjusted ceiling is the all-rows one x 4 ** 0.6, not up to x (0.7 / 20) ** -0.6 (a 1/28 size ratio).
+    all_rows_ceiling = float(np.quantile([12.25, 14.0, 10.0, 11.0], q))
+    assert _raw_adjusted_p75(rows, 0.7, q=q) == pytest.approx(all_rows_ceiling * 4 ** -B)
     # 2026-11-26 (E3): that is above every price per liter seen (14.0), so the ceiling is 14.0.
-    ceiling = _adjusted_p75(rows, 0.7)
+    ceiling = _adjusted_p75(rows, 0.7, q=q)
     assert ceiling == 14.0
     assert new["market_match"] == "size_adjusted" and new["clamped_to_market"]
     assert new["predicted_price"] == pytest.approx(round(ceiling * 0.7, 2))
@@ -693,9 +721,11 @@ def test_each_sku_uses_its_own_channel_elasticity():
     market = _market([("T0", p, s, False) for p, s in rows])
     products = [_product("B", 0.5) | {"channel": "B2B"}, _product("C", 0.5) | {"channel": "B2C"}]
     report = _predict(products, [5000.0, 5000.0], market, elasticity={"": -0.9, "B2B": -0.4})
-    p75 = float(np.quantile([10.0, 11.0, 12.0, 400.0], 0.75))
-    assert report.iloc[0]["predicted_price"] == pytest.approx(round(p75 * 0.25 ** -0.4 * 0.5, 2))
-    assert report.iloc[1]["predicted_price"] == pytest.approx(round(p75 * 0.25 ** -0.9 * 0.5, 2))
+    # Each channel also has its own ceiling quantile since 2026-12-06 (B2B p60, B2C p75).
+    b2b_ceiling = float(np.quantile([10.0, 11.0, 12.0, 400.0], CEILING_Q["B2B"]))
+    b2c_ceiling = float(np.quantile([10.0, 11.0, 12.0, 400.0], CEILING_Q["B2C"]))
+    assert report.iloc[0]["predicted_price"] == pytest.approx(round(b2b_ceiling * 0.25 ** -0.4 * 0.5, 2))
+    assert report.iloc[1]["predicted_price"] == pytest.approx(round(b2c_ceiling * 0.25 ** -0.9 * 0.5, 2))
 
 
 def test_model_only_prices_are_flagged_low_confidence():
