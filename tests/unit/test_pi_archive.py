@@ -17,8 +17,11 @@ from datetime import datetime, timezone
 
 import pytest
 
-import pi_archive
 from infra import config
+from tests.conftest import load_module
+
+# load_module gives it the test log_config (no log file outside the repo, no propagation).
+pi_archive = load_module("pi_archive.py")
 
 pytestmark = pytest.mark.unit
 
@@ -68,6 +71,16 @@ def files(tmp_path):
     coverage = tmp_path / "coverage_report.csv"
     coverage.write_text("site,found\namazon,3\n", encoding="utf-8")
     return [str(competitors), str(coverage)]
+
+
+@pytest.fixture
+def logs(caplog):
+    """Captures `pi_archive.logger` (the test log_config does not propagate to the root logger)."""
+    logger = pi_archive.logger
+    caplog.set_level(logging.DEBUG, logger=logger.name)
+    logger.addHandler(caplog.handler)
+    yield caplog
+    logger.removeHandler(caplog.handler)
 
 
 @pytest.fixture
@@ -137,29 +150,25 @@ def test_no_arguments_is_an_error():
     assert exc.value.code != 0
 
 
-def test_an_aws_error_exits_1_and_logs_no_message_bucket_or_account(files, run_id, caplog):
+def test_an_aws_error_exits_1_and_logs_no_message_bucket_or_account(files, run_id, logs):
     secret_message = f"Access Denied for arn:aws:iam::{ACCOUNT}:role/x on price-intelligence-{ACCOUNT}"
     s3 = FakeS3(fail_on=1, error=FakeClientError("AccessDenied", secret_message))
-    caplog.set_level(logging.DEBUG, logger="wayakit_price_prediction")
     assert pi_archive.main(files, session=FakeSession(s3)) == 1
-    text = caplog.text
+    text = logs.text
     assert "FakeClientError" in text and "AccessDenied" in text
     assert ACCOUNT not in text
     assert "Access Denied" not in text
     assert config.bucket_name(ACCOUNT) not in text
 
 
-def test_success_logs_keys_but_never_the_bucket_or_account(files, run_id, caplog):
-    caplog.set_level(logging.DEBUG, logger="wayakit_price_prediction")
+def test_success_logs_keys_but_never_the_bucket_or_account(files, run_id, logs):
     assert pi_archive.main(files, session=FakeSession()) == 0
-    assert f"data/runs/{RUN_ID}/competitors_complete.csv" in caplog.text
-    assert ACCOUNT not in caplog.text
+    assert f"data/runs/{RUN_ID}/competitors_complete.csv" in logs.text
+    assert ACCOUNT not in logs.text
 
 
 def test_importing_needs_no_aws():
     """boto3 is imported inside main() only when no session is given."""
-    import sys
-    assert "pi_archive" in sys.modules
     source = open(pi_archive.__file__, encoding="utf-8").read()
     head = source.split("def main(")[0]
     assert "import boto3" not in head

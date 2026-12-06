@@ -4,6 +4,7 @@ A quote weighs 0.5 ** (age in days / QUOTE_HALF_LIFE_DAYS) from the run date; co
 weigh 1. Without an ``Order_date`` column every quote weighs 1 and the models are exactly those of
 the unweighted fit (so frozen data and the differential tests keep their results).
 """
+import logging
 from datetime import date
 
 import numpy as np
@@ -17,6 +18,16 @@ training = load_module("ml_model/2_train_models.py")
 pytestmark = pytest.mark.unit
 
 RUN = date(2026, 12, 31)
+
+
+@pytest.fixture
+def logs(caplog):
+    """Captures the training logger (the test log_config does not propagate to the root logger)."""
+    logger = training.logger
+    caplog.set_level(logging.DEBUG, logger=logger.name)
+    logger.addHandler(caplog.handler)
+    yield caplog
+    logger.removeHandler(caplog.handler)
 
 
 def test_weights_halve_every_half_life():
@@ -48,11 +59,11 @@ def test_an_undated_quote_is_an_error(bad):
         training.quote_recency_weights(["2026-12-01", bad], RUN)
 
 
-def test_without_order_date_every_quote_weighs_1(caplog):
+def test_without_order_date_every_quote_weighs_1(logs):
     df = pd.DataFrame({"Product_ID": ["P1", "P2"], "approved_quote_price": [10.0, 12.0]})
     out = training.add_quote_weights(df, RUN)
     assert out["sample_weight"].tolist() == [1.0, 1.0]
-    assert "no recency weighting" in caplog.text
+    assert "no recency weighting" in logs.text
     assert "sample_weight" not in df  # the input is not modified
 
 
