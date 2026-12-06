@@ -69,13 +69,14 @@ aws sts get-caller-identity --profile wayakit-vdc
 
 Since F3 (Mafer, 2026-11-18: "one run") there are **no stages and no partial mode**. `run_pipeline.sh` takes **no arguments** and runs one flow from the repo root, with conda `wayakit_env` active. Any argument (including an empty one, `--stage 2` or `--monthly`) logs `ERROR: run_pipeline.sh takes no arguments (got '…')` and exits 1 without running any step; the `trap EXIT` still sends the failure alert and shuts the instance down. That way an old crontab line with `--stage 2` cannot start something unexpected (but see the deploy order in [Bootstrap on the current instance](#bootstrap-on-the-current-instance)).
 
-The step names below are what the log and the failure alert show (`run_pipeline.sh:220-236`):
+The step names below are what the log and the failure alert show (`run_pipeline.sh:224-243`):
 
 | Step | What it runs |
 |---|---|
 | `1. Fetch ALL products from Odoo` | `python ml_model/odoo_api_products.py` → `ml_model/wayakit_products.csv` |
 | `2. Generate the scraping list` | `python scraper/odoo_api_connection_products.py --input_odoo_products_file …/ml_model/wayakit_products.csv --output_analysis_file …/scraper/analysis-odoo.csv`: the search list from the products and the versioned `scraper/modifiers_mapping.csv` (see [Search keywords and their review](#search-keywords-and-their-review)). Since F2 it does not connect to Odoo or read secrets, and a missing or malformed `modifiers_mapping.csv` is an error (exit 1) |
 | `3. Run scraping` | `timeout 30h python scraper/main.py --analysis_file …/scraper/analysis-odoo.csv --output_mode overwrite --output_file …/scraper/competitors_complete.csv`. The previous `competitors_complete.csv` is **not deleted**: `scraper/main.py` writes to `scraper/competitors_complete.tmp.csv` and replaces the CSV only if the run succeeds (see [Scraper: fail loudly and temp file](#scraper-fail-loudly-and-temp-file)) |
+| `3b. Archive the scraping results to S3` | `timeout 15m python pi_archive.py …/scraper/competitors_complete.csv …/scraper/coverage_report.csv` (since 2026-12-06): copies both files to `s3://price-intelligence-<account>/data/runs/<PI_RUN_ID>/`, see [Archived runs in S3](#archived-runs-in-s3). A failed archive stops the run like any step |
 | `4a. Fetch quotations from Odoo` | `python ml_model/odoo_api_cotizations.py` (last 12 rolling months) |
 | `4b. Fetch competitor products from Odoo` | `python ml_model/odoo_api_competitor_products.py` |
 | `5. (Re)Fetch products from Odoo` | `python ml_model/odoo_api_products.py` again, **only if** `ml_model/wayakit_products.csv` is missing |
@@ -88,6 +89,7 @@ The step names below are what the log and the failure alert show (`run_pipeline.
 - The log starts with `Starting Wayakit Pipeline`, ends with `Wayakit Pipeline completed.` on success, and always with `Pipeline finished (code=N)`. A failure before step 1 is labelled `arguments` (an argument was passed) or `setup` (the `cd` or conda failed).
 - **Every step has `|| exit 1`** (since F2): a step that fails, or a `timeout` that expires (exit 124), stops the run at once, before the following steps and before the Odoo upload; the `trap EXIT` still shuts the instance down, exactly once. The Odoo and ML scripts exit with code 1 on any error (no more `exit()` with code 0 or `except` blocks that only log), and an Odoo read that returns 0 records is an error.
 - **A stop in the middle of a run is a failure** (since F3): `SIGTERM` (`systemctl stop pi-pipeline.service`, stopping or shutting down the instance), `SIGINT` (Ctrl-C) and `SIGHUP` (the SSM session closed) end the script with exit 143, 130 and 129, after the step running at that moment ends (under systemd the step gets the signal too, so at once). When running by hand, Ctrl-C or a closed SSM session does **not** interrupt a step wrapped in `timeout` (scraping, the ML steps and the upload): `timeout` puts the step in its own process group, so it keeps running until it ends (up to 30 h for scraping); stop it with `sudo systemctl stop pi-pipeline.service` or `pkill -f scraper/main.py`. The `trap EXIT` then logs `Pipeline finished (code=143)` (or 130, 129), sends the failure alert and schedules the shutdown, exactly once; a second signal while the alert is being sent does not skip the shutdown.
+- **Run id**: `run_pipeline.sh` exports `PI_RUN_ID`, the UTC start time of the run (`YYYY-MM-DDTHHMMSSZ`, e.g. `2026-12-31T035000Z`), to every step, unless it is already set. Only `pi_archive.py` reads it.
 - **No state files**: `run_mode.txt` and `last_full_run.txt` are never written; nothing carries over from one run to the next except the CSVs and models the steps write. `run_pipeline.sh` writes only `pipeline_execution.log`, in the [log folder](#files-it-produces), and nothing in `<repo>/logs`. No `git pull` (code reaches the instance by a deploy, see [Deploy and rollback](#deploy-and-rollback)).
 - `ml_model/filter_new_products.py` (only partial mode used it) was removed in F3.
 
@@ -121,7 +123,19 @@ After the F4 rollout the repo root on the instance is the release folder the `/h
 
 Left over from the pre-F3 code (nothing reads them any more; harmless, they can be deleted): `run_mode.txt` and `last_full_run.txt` (in `<repo>/logs` on the instance today), `ml_model/wayakit_new_products_temp.csv` and `scraper/analysis-odoo_partial.csv` (partial mode).
 
-There are no CloudWatch Logs groups or S3 bucket for PI. The "before" snapshot (CSVs from the Nov 13–15, 2026 run) was copied on 2026-11-17 to `data/f1_before_2026-11-15/` in the local repo, ignored by git; the `.joblib` models remain in the disk snapshot. F3 (applied 2026-11-18): bucket `price-intelligence-<account>` with `data/`, `models/`, `state/`, `logs/` and `releases/` (`infra/bucket.py`); nothing writes to it yet.
+There are no CloudWatch Logs groups or S3 bucket for PI. The "before" snapshot (CSVs from the Nov 13–15, 2026 run) was copied on 2026-11-17 to `data/f1_before_2026-11-15/` in the local repo, ignored by git; the `.joblib` models remain in the disk snapshot. F3 (applied 2026-11-18): bucket `price-intelligence-<account>` with `data/`, `models/`, `state/`, `logs/` and `releases/` (`infra/bucket.py`); since 2026-12-06 step 3b writes each run's scraping results under `data/runs/` (below).
+
+#### Archived runs in S3
+
+Since 2026-12-06 (Mafer: keep a history of every scraping run) step `3b` runs `pi_archive.py`, which uploads the run's `scraper/competitors_complete.csv` and `scraper/coverage_report.csv` to
+
+    s3://price-intelligence-<account>/data/runs/<PI_RUN_ID>/competitors_complete.csv
+    s3://price-intelligence-<account>/data/runs/<PI_RUN_ID>/coverage_report.csv
+
+- Nothing in AWS changed for it: the bucket, its SSE-S3 encryption and the instance role's `s3:PutObject` on `data/*` already existed (F3). `data/` has no expiration rule, so runs are kept until someone deletes them (about 1–2 MB per run).
+- Every file is checked (exists, not empty, no two with the same name) before the first upload; a missing or empty file, a malformed `PI_RUN_ID` or an S3 error exits 1 and stops the run before the Odoo reads. The log shows the S3 keys, and for an AWS error only its class and error code (never the bucket name or the AWS message, which can carry the account ID).
+- To look at past runs (SSO profile `wayakit-vdc`): `aws s3 ls s3://price-intelligence-<account>/data/runs/ --profile wayakit-vdc --region eu-north-1`, then `aws s3 cp …/data/runs/<run id>/competitors_complete.csv <local folder outside the repo> --profile wayakit-vdc --region eu-north-1`. Never add a downloaded CSV to the repo.
+- By hand on the instance (e.g. to archive a run done before this step existed): `cd /home/ec2-user/wayakit-price-prediction && PI_RUN_ID=<YYYY-MM-DDTHHMMSSZ> python pi_archive.py scraper/competitors_complete.csv scraper/coverage_report.csv`.
 
 ### Knowing whether the last run worked
 

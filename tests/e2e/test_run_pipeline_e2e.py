@@ -64,6 +64,7 @@ pytestmark = pytest.mark.e2e
 PRODUCTS = "ml_model/odoo_api_products.py"
 LIST = "scraper/odoo_api_connection_products.py"
 SCRAPER = "scraper/main.py"
+ARCHIVE = "pi_archive.py"
 QUOTES = "ml_model/odoo_api_cotizations.py"
 COMPETITOR_PRODUCTS = "ml_model/odoo_api_competitor_products.py"
 PRE_1A = "ml_model/1a_preprocess_data.py"
@@ -71,12 +72,13 @@ PRE_1B = "ml_model/1b_preprocess_data.py"
 TRAIN = "ml_model/2_train_models.py"
 PREDICT = "ml_model/3_predicted_prices.py"
 UPLOAD = "ml_model/odoo_api_price_suggestion.py"
-STEPS = [PRODUCTS, LIST, SCRAPER, QUOTES, COMPETITOR_PRODUCTS, PRE_1A, PRE_1B, TRAIN, PREDICT, UPLOAD]
+STEPS = [PRODUCTS, LIST, SCRAPER, ARCHIVE, QUOTES, COMPETITOR_PRODUCTS, PRE_1A, PRE_1B, TRAIN, PREDICT, UPLOAD]
 REFETCH_AT = STEPS.index(PRE_1A)  # the optional re-fetch of products goes right before 1a
 DESCRIPTIONS = {
     PRODUCTS: "1. Fetch ALL products from Odoo",
     LIST: "2. Generate the scraping list",
     SCRAPER: "3. Run scraping",
+    ARCHIVE: "3b. Archive the scraping results to S3",
     QUOTES: "4a. Fetch quotations from Odoo",
     COMPETITOR_PRODUCTS: "4b. Fetch competitor products from Odoo",
     PRE_1A: "6. Preprocess competitor data",
@@ -102,6 +104,7 @@ def _python_args(project: Path) -> list[str]:
         f"{LIST} --input_odoo_products_file {p}/{PRODUCTS_CSV} --output_analysis_file {p}/scraper/analysis-odoo.csv",
         f"{SCRAPER} --analysis_file {p}/scraper/analysis-odoo.csv --output_mode overwrite "
         f"--output_file {p}/{COMPETITORS}",
+        f"{ARCHIVE} {p}/{COMPETITORS} {p}/scraper/coverage_report.csv",
         QUOTES,
         COMPETITOR_PRODUCTS,
         PRE_1A,
@@ -114,7 +117,8 @@ def _python_args(project: Path) -> list[str]:
 
 def _timeout_args(project: Path) -> list[str]:
     args = _python_args(project)
-    return [f"30h python {args[2]}"] + [f"1h python {a}" for a in args[REFETCH_AT:]]
+    return ([f"30h python {args[2]}", f"15m python {args[3]}"]
+            + [f"1h python {a}" for a in args[REFETCH_AT:]])
 
 
 @pytest.fixture
@@ -441,6 +445,42 @@ def _record_python_log_dir(sandbox: sb.Sandbox) -> Path:
     out = sandbox.root / "python_pi_log_dir.txt"
     _patch_shim(sandbox, "python", f"printf '%s\\n' \"${{PI_LOG_DIR-<unset>}}\" >> '{out}'\n")
     return out
+
+
+def _record_python_run_id(sandbox: sb.Sandbox) -> Path:
+    """Makes the python shim also record the PI_RUN_ID it receives (appends to a sandbox file only)."""
+    out = sandbox.root / "python_pi_run_id.txt"
+    _patch_shim(sandbox, "python", f"printf '%s\\n' \"${{PI_RUN_ID-<unset>}}\" >> '{out}'\n")
+    return out
+
+
+def test_every_step_gets_the_same_utc_run_id_for_the_archive(sandbox):
+    """pi_archive.py stores the run under data/runs/<PI_RUN_ID>/: one exported value per run."""
+    seen = _record_python_run_id(sandbox)
+    run = sandbox.run()
+    assert run.returncode == 0, run.trace()
+    values = seen.read_text(encoding="utf-8").splitlines()
+    assert len(values) == len(STEPS), run.trace()
+    assert len(set(values)) == 1, values
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{6}Z", values[0]), values
+    _no_real_effects(run)
+
+
+def test_a_given_run_id_is_kept(sandbox):
+    seen = _record_python_run_id(sandbox)
+    run = _run_args(sandbox, [], extra_env={"PI_RUN_ID": "2026-12-31T035000Z"})
+    assert run.returncode == 0, run.trace()
+    assert set(seen.read_text(encoding="utf-8").splitlines()) == {"2026-12-31T035000Z"}
+    _no_real_effects(run)
+
+
+def test_a_failed_archive_stops_the_run_before_the_odoo_reads(sandbox):
+    run = sandbox.run(fail={ARCHIVE: 1})
+    assert run.returncode == 1, run.trace()
+    assert run.python_scripts == STEPS[: STEPS.index(ARCHIVE) + 1], run.trace()
+    assert UPLOAD not in run.python_scripts
+    _shutdown_once_and_last(run)
+    _no_real_effects(run)
 
 
 @pytest.mark.parametrize("fail, args", [
