@@ -206,6 +206,71 @@ def margin_on_price(price, cost):
     return 1.0 - cost / price if price > 0 else 0.0
 
 
+# Competitor lines (2026-12-06): the market rows each SKU's band is computed from, written next to the
+# report so Odoo can show the competitors behind every suggestion. At most this many per SKU: the
+# rows that set the minimum and the maximum first, then the ceiling rows (Saudi reference rows first)
+# closest in size to the SKU. `competitors_count` in the report is still the whole market.
+MAX_COMPETITOR_LINES = 25
+COMPETITORS_FILE = 'ml_model/wayakit_prediction_competitors.csv'
+COMPETITOR_DETAIL_COLUMNS = ['product', 'company', 'source', 'url', 'date', 'price_sar', 'origin', 'source_channel']
+COMPETITOR_LINE_COLUMNS = (['report_row', 'Product_ID', 'kind', 'size', 'price_per_unit', 'is_reference']
+                           + COMPETITOR_DETAIL_COLUMNS + ['sets_min', 'sets_max', 'in_ceiling'])
+
+
+def competitor_lines(report_row, product_id, kind, rows, size, band, limit=MAX_COMPETITOR_LINES):
+    """The market rows behind one SKU's band, as a list of dicts (`COMPETITOR_LINE_COLUMNS`).
+
+    `rows` are the SKU's type's market rows (`vol_market` / `unit_market` of that type), `band` the
+    final band of `generate_predictions` (after the reference-ceiling choice; its `ceiling_source`
+    and `match` say which rows set the median and the p75). Flags:
+
+    - `in_ceiling`: the row was in the set the median and the p75 were computed from: the rows of
+      similar size (size / 2 to size x 2) or, without enough of them, every row of the set (the
+      Saudi reference rows when `ceiling_source` is 'reference').
+    - `sets_min` / `sets_max`: the row with the lowest / highest price per unit of the whole type.
+    With fewer than MIN_COMPETITORS_FOR_CLAMP rows no band applies (the price is the model's), so
+    nothing is flagged and every row is listed. Rows keep the competitor columns the market rows
+    have (older artifacts have none: '').
+    """
+    if rows is None or len(rows) == 0 or band is None:
+        return []
+    rows = rows.reset_index(drop=True)
+    count = len(rows)
+    prices = rows['price_per_unit'].to_numpy(dtype=float)
+    sizes = rows['size'].to_numpy(dtype=float)
+    reference = (rows['is_reference'].fillna(False).astype(bool).to_numpy()
+                 if 'is_reference' in rows else np.zeros(count, dtype=bool))
+    banded = band['count'] >= MIN_COMPETITORS_FOR_CLAMP
+    in_ceiling = np.zeros(count, dtype=bool)
+    sets_min = np.zeros(count, dtype=bool)
+    sets_max = np.zeros(count, dtype=bool)
+    if banded:
+        pool = reference if band.get('ceiling_source') == 'reference' else np.ones(count, dtype=bool)
+        if band['match'] == 'size':
+            pool = pool & (sizes >= size / SIZE_MATCH_RATIO) & (sizes <= size * SIZE_MATCH_RATIO)
+        in_ceiling = pool
+        sets_min[int(np.argmin(prices))] = True
+        sets_max[int(np.argmax(prices))] = True
+        candidates = np.flatnonzero(in_ceiling | sets_min | sets_max)
+    else:
+        candidates = np.arange(count)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        distance = np.abs(np.log(np.where(sizes > 0, sizes, np.nan) / size))
+    distance = np.where(np.isfinite(distance), distance, np.inf)
+    order = sorted(candidates, key=lambda i: (not (sets_min[i] or sets_max[i]), not reference[i], distance[i], i))
+    lines = []
+    for i in order[:limit]:
+        line = {'report_row': int(report_row), 'Product_ID': product_id, 'kind': kind,
+                'size': float(sizes[i]), 'price_per_unit': float(prices[i]), 'is_reference': bool(reference[i])}
+        for column in COMPETITOR_DETAIL_COLUMNS:
+            value = rows[column].iloc[i] if column in rows else ''
+            line[column] = '' if pd.isna(value) else value
+        line.update({'sets_min': bool(sets_min[i]), 'sets_max': bool(sets_max[i]),
+                     'in_ceiling': bool(in_ceiling[i])})
+        lines.append(line)
+    return lines
+
+
 def apply_margin_floor(price, cost):
     """max(price, cost / (1 - MIN_MARGIN)) rounded to the cent, never below the floor (rounded up).
 
@@ -228,7 +293,7 @@ def _size_of(value):
 
 
 def generate_predictions(df_wayakit, model_vol, model_unit, vol_cols, unit_cols, vol_market, unit_market,
-                         vol_elasticity=None, previous_report=None, limit=STABILITY_LIMIT):
+                         vol_elasticity=None, previous_report=None, limit=STABILITY_LIMIT, lines=None):
     """One report row per product, in the input order.
 
     `vol_market` / `unit_market` are the market rows saved by 2_train_models.py
@@ -267,6 +332,9 @@ def generate_predictions(df_wayakit, model_vol, model_unit, vol_cols, unit_cols,
     6. Family rule (`family_floor`, audit 2026-11-26): a SKU never costs less in total than a
        smaller SKU of the same subindustry, type and kind; it is raised to that price
        (`family_raised`). Raising keeps the margin floor. Held SKUs take no part.
+
+    With `lines` (a list), the competitor rows behind each SKU's band are appended to it
+    (`competitor_lines`), one `report_row` per input row; the report itself does not change.
 
     `hold_reason` (`hold_reason()`) is '' for a price the upload may send, else why it is held:
     cost 0 or missing, a size in the name that disagrees with Volume_Liters, or a model-only price
@@ -332,6 +400,8 @@ def generate_predictions(df_wayakit, model_vol, model_unit, vol_cols, unit_cols,
         item['band'] = band
         if band is None:
             continue
+        if lines is not None:
+            lines.extend(competitor_lines(len(items) - 1, row['Product_ID'], kind, rows, item['size'], band))
         below, above = item['size'] < band['size_min'], item['size'] > band['size_max']
         item['outside'] = below or above
         # Volume: a size above the market is cheaper per liter, so no minimum. Pieces: always.
@@ -575,9 +645,10 @@ def main(argv=None):
     vol_elasticity = load_size_elasticity()
 
     df_to_predict = prepare_prediction_data()
+    lines = []
     report_df = generate_predictions(df_to_predict, model_vol, model_unit, vol_cols, unit_cols, vol_market, unit_market,
                                      vol_elasticity=vol_elasticity,
-                                     previous_report=load_previous_report(args.previous_report))
+                                     previous_report=load_previous_report(args.previous_report), lines=lines)
     logger.info(f"Size-adjusted ceilings: {int((report_df['market_match'] == 'size_adjusted').sum())} SKUs. "
                 f"Low confidence (model only, fewer than {MIN_COMPETITORS_FOR_CLAMP} competitor rows): "
                 f"{int(report_df['low_confidence'].sum())} of {len(report_df)}. "
@@ -590,6 +661,11 @@ def main(argv=None):
     output_filename = 'ml_model/wayakit_prediction_report.csv'
     report_df.to_csv(output_filename, index=False)
     logger.info(f"\n--- 4. Final report saved as '{output_filename}' ---")
+
+    lines_filename = COMPETITORS_FILE
+    pd.DataFrame(lines, columns=COMPETITOR_LINE_COLUMNS).to_csv(lines_filename, index=False)
+    logger.info(f"Competitor lines saved as '{lines_filename}': {len(lines)} rows for "
+                f"{len({line['report_row'] for line in lines})} of {len(report_df)} products.")
 
     loss_products_count = (report_df['predicted_price'] <= report_df['cost_per_unit']).sum()
     logger.info("\n" + "-"*50)

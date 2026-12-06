@@ -26,6 +26,14 @@ MIN_VOLUME_LITERS = 0.005
 # Market rows (the rows 3_predicted_prices.py computes each SKU's market band from).
 # `is_reference` (F7b): a Saudi reference price, used for the B2C ceiling (see is_saudi_reference).
 MARKET_ROWS_COLUMNS = ['type_of_product', 'price_per_unit', 'size', 'is_reference']
+# Who each market row is (2026-12-06: Odoo lists the competitors behind every suggestion). Market
+# column <- competitor column of the processed files (written by 1a; `comp_*` are its identity
+# columns). They are added to the market rows only when the input has them (`comp_product`), after
+# MARKET_ROWS_COLUMNS, and are never used by the band or the model.
+MARKET_ROW_DETAIL_COLUMNS = {
+    'product': 'comp_product', 'company': 'company', 'source': 'comp_source', 'url': 'comp_url',
+    'date': 'comp_date', 'price_sar': 'price_sar', 'origin': 'origin', 'source_channel': 'source_channel',
+}
 # Recency weight of Wayakit's own quotes (Mafer, 2026-12-06: give old quotes less weight, import
 # costs are rising). A quote's weight in the RandomForest is 0.5 ** (age in days / half-life), age
 # counted from the run date, so a 6-month-old quote counts half and a 12-month-old one (the edge of
@@ -277,7 +285,8 @@ def is_saudi_reference(df):
 def build_market_rows(df_comp_cleaned, metric_col, size_col):
     """The competitor rows the market band is computed from: the trimmed rows minus multipacks.
 
-    Returns `MARKET_ROWS_COLUMNS`: type, price per liter or per piece, size (liters or pieces)
+    Returns `MARKET_ROWS_COLUMNS` (plus `MARKET_ROW_DETAIL_COLUMNS` when the input carries the
+    competitor identity): type, price per liter or per piece, size (liters or pieces)
     and `is_reference` (`is_saudi_reference`). Rows from a processed file without `is_multipack`
     (pre-F7a) count as single products.
     """
@@ -287,12 +296,16 @@ def build_market_rows(df_comp_cleaned, metric_col, size_col):
     reference = is_saudi_reference(rows)
     logger.info(f"Market rows ({metric_col}): {len(rows)} ({int(multipack.sum())} multipacks left out; "
                 f"{int(reference.sum())} Saudi reference prices).")
-    return pd.DataFrame({
+    market = pd.DataFrame({
         'type_of_product': rows['type_of_product'].values,
         'price_per_unit': rows[metric_col].astype(float).values,
         'size': rows[size_col].astype(float).values,
         'is_reference': reference.values,
     }, columns=MARKET_ROWS_COLUMNS)
+    if 'comp_product' in rows:
+        for column, source in MARKET_ROW_DETAIL_COLUMNS.items():
+            market[column] = rows[source].values if source in rows else ''
+    return market
 
 
 def train_and_evaluate(X, y, label, sample_weight=None):
