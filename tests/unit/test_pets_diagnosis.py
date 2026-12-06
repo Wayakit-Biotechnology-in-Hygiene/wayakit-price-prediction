@@ -91,8 +91,8 @@ def _build_data_dir(tmp_path, monkeypatch):
     report = pd.DataFrame({
         "Product_ID": ["FP-PET-1", "FP-PET-2", "FP-PET-3", "FP-AVI-1"],
         "cost_per_unit": [10.0, 10.0, 3.0, 5.0],
-        "predicted_price": [13.0, 400.0, 3.9, 30.0],
-        "predicted_price_per_unit": [20.0, 100.0, 0.0, 42.86],
+        "predicted_price": [14.29, 400.0, 4.29, 30.0],  # cost / 0.70 rounded up for the floor-bound ones
+        "predicted_price_per_unit": [28.58, 100.0, 0.0, 42.86],
         "market_min_found": [0.0] * 4, "market_max_found": [0.0] * 4,
         "competitors_count": [0, 0, 0, 0],
         "clamped_to_market": [False] * 4, "volume_outside_market": [False, True, False, False],
@@ -168,7 +168,7 @@ def test_wayakit_products_position_floor_and_quotes(tmp_path, monkeypatch):
 
     small = products.loc["FP-PET-1"]
     assert small["volume_position"] == "inside" and bool(small["floor_binding"])
-    assert small["margin_floor_price"] == pytest.approx(13.0) and small["n_quotes"] == 0
+    assert small["margin_floor_price"] == pytest.approx(14.29) and small["n_quotes"] == 0
 
     big = products.loc["FP-PET-2"]
     assert big["volume_position"] == "above_max" and not big["floor_binding"]
@@ -191,16 +191,16 @@ def test_the_model_price_per_unit_comes_from_its_own_column_in_new_reports(tmp_p
     data = _build_data_dir(tmp_path, monkeypatch)
     path = data / "ml_model/wayakit_prediction_report.csv"
     report = pd.read_csv(path)
-    report["model_price_per_unit"] = [10.0, 100.0, 0.0, 42.86]  # FP-PET-1: model 10/L, final 13 / 0.5 = 26/L
-    report["predicted_price_per_unit"] = [26.0, 100.0, 0.0, 42.86]
+    report["model_price_per_unit"] = [10.0, 100.0, 0.0, 42.86]  # FP-PET-1: model 10/L, final 14.29 / 0.5 = 28.58/L
+    report["predicted_price_per_unit"] = [28.58, 100.0, 0.0, 42.86]
     report["clamped_to_market"] = [True, False, False, False]
     _write(report, path)
     code, out = _run(data, tmp_path)
     assert code == 0
     small = pd.read_csv(out / "pets_wayakit_products.csv").set_index("Product_ID").loc["FP-PET-1"]
     assert small["model_price_per_unit"] == pytest.approx(10.0)
-    assert small["predicted_price_per_unit"] == pytest.approx(26.0)
-    assert small["clamp_direction"] == "up"  # lifted from 10/L to 26/L
+    assert small["predicted_price_per_unit"] == pytest.approx(28.58)
+    assert small["clamp_direction"] == "up"  # lifted from 10/L to 28.58/L
 
 
 def test_writes_nothing_inside_the_data_folders(tmp_path, monkeypatch):

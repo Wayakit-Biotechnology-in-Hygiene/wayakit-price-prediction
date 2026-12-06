@@ -19,7 +19,7 @@ Per group (``--by``, default ``subindustry``):
   The same yardstick is used for both reports, so old and new are measured against one p75.
 - ``pct_old_above_p75`` / ``pct_new_above_p75``: share of those products priced above the local
   p75 by more than half a cent. ``pct_new_above_p75_floor``: share above it only because the
-  cost x 1.30 floor is higher than the p75 (the floor always wins).
+  cost / 0.70 floor is higher than the p75 (the floor always wins).
 
 How to run it::
 
@@ -35,7 +35,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-MARGIN_FLOOR = 1.30
+# The production floor is a 30 % margin on the price, cost / 0.70 (3_predicted_prices.py, MIN_MARGIN).
+MARGIN_FLOOR = 1 / (1 - 0.30)
 MIN_COMPETITORS = 3  # same minimum as the market clamp in 3_predicted_prices.py
 CHANGE_TOLERANCE = 0.005  # relative change below this is "unchanged"
 CENT = 0.005

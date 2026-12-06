@@ -3,7 +3,7 @@
 
 Modes:
 - Products without a size (no-size parent templates: `has_size` False or `volume` 0) are never
-  uploaded: their price is only the cost x 1.30 floor (F7a). In full mode their previous
+  uploaded: their price is only the margin floor (F7a). In full mode their previous
   suggestions are removed with the rest.
 - Rows with a `hold_reason` (3_predicted_prices.py, audit 2026-11-26: cost 0, a name whose size
   disagrees with Volume_Liters, Aviation's model-only prices) are not uploaded either; in full
@@ -169,7 +169,7 @@ def row_to_record(row) -> dict:
 def without_size(df: pd.DataFrame) -> pd.Series:
     """True for report rows of products with no size (no-size parent templates). Pure.
 
-    Their price is only the cost x 1.30 floor, not a suggestion, so they are not uploaded (F7a);
+    Their price is only the margin floor, not a suggestion, so they are not uploaded (F7a);
     the fix is their size in Odoo's product master data. A row is "no size" if the report says
     `has_size` False (since F7a) or its `volume` starts with 0 or less ("0 units").
     """

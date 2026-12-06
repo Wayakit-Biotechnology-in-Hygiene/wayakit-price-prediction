@@ -24,7 +24,7 @@ pytestmark = pytest.mark.e2e
 PRICE_COLUMNS = ["cost_per_unit", "predicted_price", "predicted_price_per_unit", "model_price_per_unit",
                  "porcentaje_de_ganancia", "market_min_found", "market_max_found", "model_confidence",
                  "market_median_found", "market_p75_found"]
-FLOOR_FACTOR = 1.30  # `MARGIN_FLOOR` in `3_predicted_prices.py`
+FLOOR_FACTOR = 1 / (1 - 0.30)  # cost / 0.70: `MIN_MARGIN` in `3_predicted_prices.py`
 MIN_COMPETITORS_FOR_CLAMP = 3  # `MIN_COMPETITORS_FOR_CLAMP` in `3_predicted_prices.py`
 # The report rounds to 2 decimals and goes through CSV; 0.01 covers rounding on both sides.
 ROUND_TOL = 0.01
@@ -106,7 +106,7 @@ def test_report_has_no_nan_prices(report):
 
 
 def test_final_price_respects_the_margin_floor(report):
-    # Since F7a the floor is rounded up to the cent: the price is never below cost × 1.30.
+    # Since F7a the floor is rounded up to the cent: the price is never below cost / 0.70.
     floor = report["cost_per_unit"] * FLOOR_FACTOR
     bad = report["predicted_price"] < floor - 1e-9 * np.maximum(1.0, floor)
     assert not bad.any(), _fail_rows(report, bad, ["Product_ID", "cost_per_unit", "predicted_price"],

@@ -68,8 +68,8 @@ def test_a_clamped_price_shows_the_clamped_price_per_liter_not_the_model_one():
 
 def test_a_price_lifted_to_the_margin_floor_shows_the_floor_per_liter():
     row = _predict([_product("FLOOR", liters=4.0, cost=40.0)], [5.0]).iloc[0]
-    assert row["predicted_price"] == pytest.approx(52.0)  # 40 x 1.30, above the model's 4 x 5
-    assert row["predicted_price_per_unit"] == pytest.approx(13.0)
+    assert row["predicted_price"] == pytest.approx(57.15)  # 40 / 0.70 rounded up, above the model's 4 x 5
+    assert row["predicted_price_per_unit"] == pytest.approx(14.29)
     assert row["model_price_per_unit"] == pytest.approx(5.0)
 
 
@@ -102,7 +102,7 @@ def test_a_pack_of_pieces_divides_by_its_pieces():
 
 def test_a_product_without_a_size_has_no_price_per_unit():
     row = _predict([_product("NO-SIZE", cost=10.0)], []).iloc[0]
-    assert not row["has_size"] and row["predicted_price"] == pytest.approx(13.0)
+    assert not row["has_size"] and row["predicted_price"] == pytest.approx(14.29)  # 10 / 0.70
     assert row["predicted_price_per_unit"] == 0.0 and row["model_price_per_unit"] == 0.0
 
 

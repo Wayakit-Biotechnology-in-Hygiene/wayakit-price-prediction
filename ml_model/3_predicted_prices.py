@@ -13,7 +13,12 @@ from log_config import get_logger
 logger = get_logger()
 
 # Pricing rules (F7a; docs/plan.md and docs/decisions.md, 2026-11-24).
-MARGIN_FLOOR = 1.30            # the final price is never below cost x 1.30 (rounded up to the cent)
+# The final price is never below cost / (1 - MIN_MARGIN), rounded up to the cent: a margin of at least
+# MIN_MARGIN on the PRICE (price - cost) / price. Same test as the Odoo module (`product.master`,
+# `_get_ai_suggestion`: `1 - cost / price < 0.30` rejects the suggestion and the whole family falls back
+# to cost-plus). Until 2026-12-06 the floor was cost x 1.30 (a 30 % markup, 23 % margin), so every price
+# between the two was rejected by Odoo (docs/decisions.md, 2026-12-06).
+MIN_MARGIN = 0.30
 MIN_COMPETITORS_FOR_CLAMP = 3  # with 1-2 rows the range collapses to a point and forces absurd prices
 SIZE_MATCH_RATIO = 2.0         # "similar size": from size / 2 to size x 2
 MIN_SIZE_MATCHES = 3           # fewer similar-size rows -> the band uses every row of the type
@@ -180,15 +185,25 @@ def market_band(rows, size, elasticity=None):
     }
 
 
+def margin_on_price(price, cost):
+    """(price - cost) / price computed as Odoo does (`1.0 - cost / price`); 0 for a price <= 0."""
+    return 1.0 - cost / price if price > 0 else 0.0
+
+
 def apply_margin_floor(price, cost):
-    """max(price, cost x 1.30) rounded to the cent, never below the floor (rounded up if needed)."""
-    floor = cost * MARGIN_FLOOR
-    noise = 1e-9 * max(1.0, abs(floor))  # 3873 x 1.30 = 5034.900000000001 is 5034.90, not 5034.91
+    """max(price, cost / (1 - MIN_MARGIN)) rounded to the cent, never below the floor (rounded up).
+
+    The result always passes Odoo's test `1 - cost / price >= MIN_MARGIN` with the same float
+    arithmetic Odoo uses. A cost of 0 or less has no floor.
+    """
+    if not cost > 0:
+        return round(max(price, 0.0), 2)
+    floor = cost / (1.0 - MIN_MARGIN)
     final = round(max(price, floor), 2)
-    if final < floor - noise:
-        final = math.ceil(round(floor * 100, 6)) / 100
-        if final < floor - noise:
-            final = math.ceil(floor * 100) / 100
+    # The cent rounding can land under the floor, and the division can differ from Odoo's in the last
+    # bit: step up a cent at a time until Odoo's own test passes.
+    while margin_on_price(final, cost) < MIN_MARGIN:
+        final = round(final + 0.01, 2)
     return final
 
 
@@ -232,7 +247,7 @@ def generate_predictions(df_wayakit, model_vol, model_unit, vol_cols, unit_cols,
     4. A SKU larger than every market row of its type (`volume_outside_market`) costs at most,
        per liter or per piece, what the smallest-priced smaller SKU of the same subindustry and
        type costs after steps 2 and 3 (`volume_capped`).
-    5. x size, then the margin floor (`apply_margin_floor`), which always wins.
+    5. x size, then the margin floor (`apply_margin_floor`: a margin of at least 30 % on the price), which always wins.
     6. Family rule (`family_floor`, audit 2026-11-26): a SKU never costs less in total than a
        smaller SKU of the same subindustry, type and kind; it is raised to that price
        (`family_raised`). Raising keeps the margin floor. Held SKUs take no part.
