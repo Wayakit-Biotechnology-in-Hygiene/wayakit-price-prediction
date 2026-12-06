@@ -41,6 +41,8 @@ MARKET_ROW_DETAIL_COLUMNS = {
 # Without an `Order_date` column (sales CSVs before 2026-12-06, frozen test data) every quote
 # weighs 1, as before, with a warning.
 QUOTE_HALF_LIFE_DAYS = 182
+# Subindustries sold B2C (their channel is B2C in training; same list as scraper/main.py). Babies since 2026-12-06.
+B2C_SUBINDUSTRIES = ['Home', 'Automotive', 'Pets', 'Babies']
 QUOTE_DATE_COLUMN = 'Order_date'
 # Price per liter vs size elasticity b (price_per_liter ~ size ** b), measured on the volumetric
 # competitor rows (Mafer, 2026-11-25). 3_predicted_prices.py uses it to adjust a price per liter
@@ -93,8 +95,7 @@ def prepare_wayakit_training_data(df_quotes_raw, df_wayakit_products):
     df_wayakit_train_base = pd.merge(df_quotes_raw, df_wayakit_products_renamed, on='Product_ID', how='inner')
     df_wayakit_train_base['company'] = 'Wayakit'
     
-    b2c_conditions = ['Home', 'Automotive', 'Pets']
-    df_wayakit_train_base['channel'] = np.where(df_wayakit_train_base['subindustry'].isin(b2c_conditions), 'B2C', 'B2B')
+    df_wayakit_train_base['channel'] = np.where(df_wayakit_train_base['subindustry'].isin(B2C_SUBINDUSTRIES), 'B2C', 'B2B')
     
     logger.info(f"✅ Prepared {len(df_wayakit_train_base)} Wayakit quotations.")
     return df_wayakit_train_base
