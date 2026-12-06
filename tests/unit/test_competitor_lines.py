@@ -65,7 +65,7 @@ def test_lines_flag_the_min_the_max_and_the_similar_size_ceiling_rows():
     assert band["match"] == "size"  # 0.4, 0.5, 0.7, 1.0 are within 0.25 to 1.0 L
     lines = prediction.competitor_lines(7, "FP-1", "volume", rows, 0.5, band)
     by = {line["product"]: line for line in lines}
-    assert set(by) == {"P0", "P1", "P2", "P3", "P4", "P5"}  # the ceiling rows plus the extremes
+    assert set(by) == {"P0", "P1", "P2", "P3", "P4", "P5"}  # the complete market of the type
     assert sorted(p for p, line in by.items() if line["in_ceiling"]) == ["P1", "P2", "P3", "P4"]
     assert by["P0"]["sets_max"] and not by["P0"]["in_ceiling"]
     assert by["P5"]["sets_min"] and not by["P5"]["sets_max"]
@@ -88,7 +88,8 @@ def test_a_reference_ceiling_lists_only_the_reference_rows_as_ceiling_rows():
     lines = prediction.competitor_lines(0, "FP-1", "volume", rows, 0.5, band)
     ceiling = {line["product"] for line in lines if line["in_ceiling"]}
     assert ceiling == {"P2", "P3", "P4"}
-    assert {line["product"] for line in lines} == {"P0", "P2", "P3", "P4"}  # + the row that sets the maximum
+    assert {line["product"] for line in lines} == {"P0", "P1", "P2", "P3", "P4"}  # the whole market is listed
+    assert not any(line["in_ceiling"] for line in lines if line["product"] in {"P0", "P1"})
     assert all(line["is_reference"] for line in lines if line["product"] in ceiling)
 
 
@@ -99,16 +100,24 @@ def test_with_fewer_than_three_rows_every_row_is_listed_and_none_is_flagged():
     assert not any(line["in_ceiling"] or line["sets_min"] or line["sets_max"] for line in lines)
 
 
-def test_lines_are_capped_with_the_extremes_first_and_the_closest_sizes_next():
-    prices = [(0.5 + i * 0.001, 10.0 + i) for i in range(60)]
+def test_every_market_row_is_listed_with_the_extremes_first_then_the_ceiling_rows_then_the_rest():
+    prices = [(0.5 + i * 0.01, 10.0 + i) for i in range(60)]  # sizes 0.50 to 1.09 L, prices 10 to 69
     rows = _market_rows(prices)
     band = _band(rows, 0.5)
     lines = prediction.competitor_lines(0, "FP-1", "volume", rows, 0.5, band)
-    assert len(lines) == prediction.MAX_COMPETITOR_LINES
-    assert lines[0]["sets_min"] or lines[0]["sets_max"]
+    assert len(lines) == 60 and len({line["product"] for line in lines}) == 60
     assert {line["product"] for line in lines[:2]} == {"P0", "P59"}
-    closest = [line["size"] for line in lines[2:]]
-    assert closest == sorted(closest)  # nearest to 0.5 L first (all rows are at or above it)
+    assert all(line["sets_min"] or line["sets_max"] for line in lines[:2])
+    flagged = [line["in_ceiling"] for line in lines[2:]]
+    assert flagged == sorted(flagged, reverse=True)  # ceiling rows before the rest
+    ceiling = [line["size"] for line in lines[2:] if line["in_ceiling"]]
+    assert ceiling == sorted(ceiling)  # nearest to 0.5 L first (all rows are at or above it)
+
+
+def test_a_limit_never_drops_the_flagged_rows_first():
+    rows = _market_rows([(0.5 + i * 0.01, 10.0 + i) for i in range(10)])
+    lines = prediction.competitor_lines(0, "FP-1", "volume", rows, 0.5, _band(rows, 0.5), limit=3)
+    assert len(lines) == 3 and {line["product"] for line in lines[:2]} == {"P0", "P9"}
 
 
 def test_lines_of_an_older_artifact_have_empty_competitor_columns():

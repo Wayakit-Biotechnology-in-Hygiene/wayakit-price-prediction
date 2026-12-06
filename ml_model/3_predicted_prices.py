@@ -207,17 +207,17 @@ def margin_on_price(price, cost):
 
 
 # Competitor lines (2026-12-06): the market rows each SKU's band is computed from, written next to the
-# report so Odoo can show the competitors behind every suggestion. At most this many per SKU: the
-# rows that set the minimum and the maximum first, then the ceiling rows (Saudi reference rows first)
-# closest in size to the SKU. `competitors_count` in the report is still the whole market.
-MAX_COMPETITOR_LINES = 25
+# report so Odoo can show the competitors behind every suggestion. Every market row of the SKU's type
+# is listed (Mafer, 2026-12-06: the complete list, not a cap): first the rows that set the minimum and
+# the maximum, then the ceiling rows (Saudi reference rows first), then the rest, each group closest
+# in size to the SKU first. `competitors_count` in the report is the same whole market.
 COMPETITORS_FILE = 'ml_model/wayakit_prediction_competitors.csv'
 COMPETITOR_DETAIL_COLUMNS = ['product', 'company', 'source', 'url', 'date', 'price_sar', 'origin', 'source_channel']
 COMPETITOR_LINE_COLUMNS = (['report_row', 'Product_ID', 'kind', 'size', 'price_per_unit', 'is_reference']
                            + COMPETITOR_DETAIL_COLUMNS + ['sets_min', 'sets_max', 'in_ceiling'])
 
 
-def competitor_lines(report_row, product_id, kind, rows, size, band, limit=MAX_COMPETITOR_LINES):
+def competitor_lines(report_row, product_id, kind, rows, size, band, limit=None):
     """The market rows behind one SKU's band, as a list of dicts (`COMPETITOR_LINE_COLUMNS`).
 
     `rows` are the SKU's type's market rows (`vol_market` / `unit_market` of that type), `band` the
@@ -229,7 +229,8 @@ def competitor_lines(report_row, product_id, kind, rows, size, band, limit=MAX_C
       Saudi reference rows when `ceiling_source` is 'reference').
     - `sets_min` / `sets_max`: the row with the lowest / highest price per unit of the whole type.
     With fewer than MIN_COMPETITORS_FOR_CLAMP rows no band applies (the price is the model's), so
-    nothing is flagged and every row is listed. Rows keep the competitor columns the market rows
+    nothing is flagged. Every row of the type is listed (`limit` caps it, unused in production;
+    flagged rows come first so a cap never drops them). Rows keep the competitor columns the market rows
     have (older artifacts have none: '').
     """
     if rows is None or len(rows) == 0 or band is None:
@@ -251,15 +252,13 @@ def competitor_lines(report_row, product_id, kind, rows, size, band, limit=MAX_C
         in_ceiling = pool
         sets_min[int(np.argmin(prices))] = True
         sets_max[int(np.argmax(prices))] = True
-        candidates = np.flatnonzero(in_ceiling | sets_min | sets_max)
-    else:
-        candidates = np.arange(count)
+    candidates = np.arange(count)
     with np.errstate(divide='ignore', invalid='ignore'):
         distance = np.abs(np.log(np.where(sizes > 0, sizes, np.nan) / size))
     distance = np.where(np.isfinite(distance), distance, np.inf)
-    order = sorted(candidates, key=lambda i: (not (sets_min[i] or sets_max[i]), not reference[i], distance[i], i))
+    order = sorted(candidates, key=lambda i: (not (sets_min[i] or sets_max[i]), not in_ceiling[i], not reference[i], distance[i], i))
     lines = []
-    for i in order[:limit]:
+    for i in (order if limit is None else order[:limit]):
         line = {'report_row': int(report_row), 'Product_ID': product_id, 'kind': kind,
                 'size': float(sizes[i]), 'price_per_unit': float(prices[i]), 'is_reference': bool(reference[i])}
         for column in COMPETITOR_DETAIL_COLUMNS:
