@@ -226,7 +226,7 @@ COVERAGE_COLUMNS = [
     'subindustry', 'type_of_product', 'site', 'keyword',
     'found', 'relevant', 'rows_written', 'ai_failures', 'error',
 ]
-B2C_SUBINDUSTRIES = ['home', 'automotive', 'pets', 'babies']  # compared in lowercase
+B2C_SUBINDUSTRIES = ['home', 'automotive', 'pets', 'babies', 'sports']  # compared in lowercase
 # B2B sites are only searched with a site-specific keyword or general modifiers.
 KEYWORD_REQUIRED_SITES = ['fine', 'gogreen', 'officesupply', 'aerosense']
 # ... except in B2C for these: GoGreen's own search ignores the query (the relevance AI picks from

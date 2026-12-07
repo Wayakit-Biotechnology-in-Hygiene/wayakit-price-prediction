@@ -14,7 +14,7 @@ What it proves:
 - C08: `build_row_data` keys are exactly `config.CSV_COLUMNS` (15 since F6: + seller, origin) and
   survive a DictWriter round trip; rows without Seller/Origin get '' and 'unknown';
 - the TARGET_MAP lookup and the Mumzworld/SACO exclusions are unchanged (C06 is not fixed here);
-  F6 adds 'noon' to Home, Automotive and Pets only (Babies, a new subindustry, 2026-12-06, also has amazon and noon);
+  F6 adds 'noon' to Home, Automotive and Pets only (Babies, a new subindustry, 2026-12-06, and Sports, 2026-12-07, also have amazon and noon);
 - F6 Apify paths: an Apify preflight failure exits 1 before any scraper is built; an
   `ApifyFatalError` (incl. `ApifyBudgetExceeded`) aborts like a fatal AI error; an `ApifyRunFailed`
   is a per-keyword error, but failed / attempted Apify searches above
@@ -591,7 +591,7 @@ def test_gogreen_in_b2c_needs_no_site_keyword_and_is_told_the_channel(paths):
 
 
 def test_target_map_noon_only_in_home_automotive_and_pets():
-    assert {k for k, v in config.TARGET_MAP.items() if "noon" in v} == {"Home", "Automotive", "Pets", "Babies"}
+    assert {k for k, v in config.TARGET_MAP.items() if "noon" in v} == {"Home", "Automotive", "Pets", "Babies", "Sports"}
     # Mumzworld removed 2026-11-25 (HTTP 403); GoGreen added the same day (B2C, up to 4 L)
     assert config.TARGET_MAP["Home"] == ["amazon", "saco", "noon", "gogreen"]
     assert not any("mumzworld" in v for v in config.TARGET_MAP.values())
@@ -599,7 +599,9 @@ def test_target_map_noon_only_in_home_automotive_and_pets():
     assert config.TARGET_MAP["Pets"] == ["amazon", "noon"]
     # Babies: new B2C subindustry of Households (Mafer, 2026-12-06)
     assert config.TARGET_MAP["Babies"] == ["amazon", "noon"]
-    assert {k for k, v in config.TARGET_MAP.items() if "amazon" in v} == {"Home", "Automotive", "Pets", "Babies"}
+    # Sports: B2C subindustry of Households, the Salla products (Mafer, 2026-12-07)
+    assert config.TARGET_MAP["Sports"] == ["amazon", "noon"]
+    assert {k for k, v in config.TARGET_MAP.items() if "amazon" in v} == {"Home", "Automotive", "Pets", "Babies", "Sports"}
 
 
 def test_apify_config_values():

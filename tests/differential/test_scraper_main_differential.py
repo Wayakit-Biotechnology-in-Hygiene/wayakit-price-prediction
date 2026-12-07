@@ -80,8 +80,9 @@ REMOVED_SOURCES = {"mumzworld"}
 # Sites added on purpose: GoGreen in Home, 2026-11-25 (Mafer: GoGreen is more B2C; Home keeps
 # sizes up to 4 L and searches it with the general keyword).
 ADDED_SITES = {"Home": ("gogreen",)}
-# Subindustries that do not exist in the base: Babies, B2C subindustry of Households (Mafer, 2026-12-06)
-NEW_SUBINDUSTRIES = {"Babies": ["amazon", "noon"]}
+# Subindustries that do not exist in the base: Babies, B2C subindustry of Households (Mafer, 2026-12-06), and
+# Sports, B2C subindustry of Households (Mafer, 2026-12-07)
+NEW_SUBINDUSTRIES = {"Babies": ["amazon", "noon"], "Sports": ["amazon", "noon"]}
 
 
 def _added(row):

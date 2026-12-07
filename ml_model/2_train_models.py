@@ -41,8 +41,9 @@ MARKET_ROW_DETAIL_COLUMNS = {
 # Without an `Order_date` column (sales CSVs before 2026-12-06, frozen test data) every quote
 # weighs 1, as before, with a warning.
 QUOTE_HALF_LIFE_DAYS = 182
-# Subindustries sold B2C (their channel is B2C in training; same list as scraper/main.py). Babies since 2026-12-06.
-B2C_SUBINDUSTRIES = ['Home', 'Automotive', 'Pets', 'Babies']
+# Subindustries sold B2C (their channel is B2C in training; same list as scraper/main.py). Babies since 2026-12-06,
+# Sports since 2026-12-07.
+B2C_SUBINDUSTRIES = ['Home', 'Automotive', 'Pets', 'Babies', 'Sports']
 QUOTE_DATE_COLUMN = 'Order_date'
 # Price per liter vs size elasticity b (price_per_liter ~ size ** b), measured on the volumetric
 # competitor rows (Mafer, 2026-11-25). 3_predicted_prices.py uses it to adjust a price per liter

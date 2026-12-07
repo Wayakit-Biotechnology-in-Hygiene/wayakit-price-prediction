@@ -43,8 +43,9 @@ SIZE_ADJUST_MAX_RATIO = 4.0
 # Audit 2026-11-26 (Mafer): these subindustries' model-only prices (low_confidence) are held, not
 # uploaded: Aviation has no market reference at all, and its model prices reached 5-20x cost.
 HOLD_LOW_CONFIDENCE_SUBINDUSTRIES = ('Aviation',)
-# Subindustries sold B2C: same list as 2_train_models.py and scraper/main.py (Babies since 2026-12-06).
-B2C_SUBINDUSTRIES = ['Home', 'Automotive', 'Pets', 'Babies']
+# Subindustries sold B2C: same list as 2_train_models.py and scraper/main.py (Babies since 2026-12-06,
+# Sports since 2026-12-07).
+B2C_SUBINDUSTRIES = ['Home', 'Automotive', 'Pets', 'Babies', 'Sports']
 # A refill: Odoo product.master `type` 'refill' (CSV column `Packaging_type`, since 2026-12-07), or the
 # word "refill" in the name (about 30 refills in Odoo are typed 'new' or have no type).
 _REFILL_RE = re.compile(r"\brefill\b", re.I)

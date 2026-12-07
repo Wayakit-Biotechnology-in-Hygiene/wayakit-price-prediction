@@ -14,6 +14,7 @@ TARGET_MAP = {
     'Automotive': ['amazon', 'saco', 'noon'],
     'Pets': ['amazon', 'noon'],
     'Babies': ['amazon', 'noon'],            # new B2C subindustry of Households (Mafer, 2026-12-06)
+    'Sports': ['amazon', 'noon'],            # B2C subindustry of Households, Salla products (Mafer, 2026-12-07)
     'Aviation': ['aerosense'],
     'Airports': ['fine'],
     'Restaurants': ['fine'],
