@@ -21,6 +21,10 @@ only other intended differences (`_without_company_filter`).
 Since 2026-12-06 the sales reader also asks for `order_id`, reads the orders' `date_order` in a second
 call (`sale.order` `read`) and writes it as a last column, `Order_date`; against a base without it,
 those are the only other intended differences (`_without_order_dates`).
+Since 2026-12-06 the competitor reader also asks for `name`, `source` and `link` and writes them as the
+`Product name`, `Source` and `Link` columns (`_without_columns`, `_without_fields`).
+Since 2026-12-07 the product reader also asks for `type` (written as `Packaging_type`, for the refill
+rule) and skips the baby kit and the baby drinkware brush (`_without_baby_exclusions`).
 Modules shared by both versions (`pi_odoo`, `log_config`, ...) come from the working tree.
 
 If the base ref does not exist locally the test FAILS (`git fetch origin`), as the ML differential.
@@ -111,6 +115,52 @@ def _without_company_filter(calls: list, company_condition: list) -> list:
     for model, method, args, kwargs in calls[1:]:
         assert company_condition in args[0], (model, args)
         out.append((model, method, [[c for c in args[0] if c != company_condition], *args[1:]], kwargs))
+    return out
+
+
+def _without_date_cutoff(calls: list) -> list:
+    """`calls` without the competitor.product date cutoff (2026-12-06: records before
+    `MIN_COMPETITOR_DATE` are not read). Asserts the new version added it to the domain."""
+    cutoff = ["|", ["date", "=", False], ["date", ">=", "2024-01-01"]]
+    out = []
+    for model, method, args, kwargs in calls:
+        if model == "competitor.product":
+            domain = args[0]
+            assert domain[-3:] == cutoff, (model, domain)
+            args = [domain[:-3], *args[1:]]
+        out.append((model, method, args, kwargs))
+    return out
+
+
+def _without_fields(calls: list, fields: tuple, model_name: str = "competitor.product") -> list:
+    """`calls` with `fields` removed from every `fields` kwarg of `model_name` (columns added on
+    purpose). Asserts the new version did ask for all of them."""
+    out = []
+    for model, method, args, kwargs in calls:
+        if model == model_name and "fields" in kwargs:
+            assert all(f in kwargs["fields"] for f in fields), (model, kwargs["fields"])
+            kwargs = {**kwargs, "fields": [f for f in kwargs["fields"] if f not in fields]}
+        out.append((model, method, args, kwargs))
+    return out
+
+
+BABY_EXCLUSIONS = ("B3-Baby kit", "B2-Baby drinkware cleaning brush")
+
+
+def _without_baby_exclusions(calls: list) -> list:
+    """`calls` with the 2026-12-07 baby kit and brush removed from the product.master exclusion list.
+    Asserts the new version did exclude both."""
+    out = []
+    for model, method, args, kwargs in calls:
+        if model == "product.master" and args:
+            domain = []
+            for condition in args[0]:
+                if isinstance(condition, list) and condition[:2] == ["type_of_product_id.name", "not in"]:
+                    assert all(name in condition[2] for name in BABY_EXCLUSIONS), condition
+                    condition = condition[:2] + [[n for n in condition[2] if n not in BABY_EXCLUSIONS]]
+                domain.append(condition)
+            args = [domain] + list(args[1:])
+        out.append((model, method, args, kwargs))
     return out
 
 
@@ -208,8 +258,24 @@ def _without_last_column(data: bytes, column: str) -> bytes:
     return ("\ufeff" if data.startswith(b"\xef\xbb\xbf") else "").encode() + "\n".join(out).encode()
 
 
+def _without_columns(data: bytes, columns: tuple) -> bytes:
+    """Drops CSV columns added on purpose, by name (a real CSV parse: their values are free text, so
+    they may hold commas, quotes and newlines), and writes the rest the way the scripts do."""
+    import csv
+    import io
+    text_in = data.decode("utf-8-sig")
+    rows = list(csv.reader(io.StringIO(text_in, newline="")))
+    keep = [i for i, name in enumerate(rows[0]) if name not in columns]
+    assert len(keep) == len(rows[0]) - len(columns), rows[0]
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer)
+    for row in rows:
+        writer.writerow([row[i] for i in keep])
+    return ("\ufeff" if data.startswith(b"\xef\xbb\xbf") else "").encode() + buffer.getvalue().encode()
+
+
 def _compare(rel: str, out_rel: str, records: list, added_last_column: str | None = None,
-             **new_kwargs) -> tuple[list, list]:
+             added_columns: tuple = (), **new_kwargs) -> tuple[list, list]:
     with tempfile.TemporaryDirectory(prefix="pi-odoo-eq-") as tmp:
         tmp = Path(tmp)
         base_out, base_calls = _run_base(rel, records, tmp / "base", out_rel, **new_kwargs)
@@ -220,6 +286,10 @@ def _compare(rel: str, out_rel: str, records: list, added_last_column: str | Non
         if added_last_column and not base_bytes.decode("utf-8-sig").split("\n")[0].rstrip("\r").endswith(
                 "," + added_last_column):
             new_bytes = _without_last_column(new_bytes, added_last_column)
+        if added_columns:
+            # Compare both sides through the same parse and writer: the base file keeps its own bytes.
+            new_bytes = _without_columns(new_bytes, added_columns)
+            base_bytes = _without_columns(base_bytes, ())
         assert new_bytes == base_bytes, (
             f"{rel}: CSV differs from base for the same records\n--- base ---\n"
             f"{base_bytes.decode('utf-8', 'replace')}\n--- new ---\n{new_bytes.decode('utf-8', 'replace')}")
@@ -270,7 +340,10 @@ sale_line = st.fixed_dictionaries({
 # --- tests --------------------------------------------------------------------------------------
 @given(st.lists(product_record, min_size=1, max_size=6))
 def test_products_csv_is_identical_to_base(records):
-    base_calls, new_calls = _compare("ml_model/odoo_api_products.py", "ml_model/wayakit_products.csv", records)
+    base_calls, new_calls = _compare("ml_model/odoo_api_products.py", "ml_model/wayakit_products.csv", records,
+                                     added_columns=("Packaging_type",))
+    # 2026-12-07: `type` for the refill rule; the baby kit and brush are not predicted.
+    new_calls = _without_baby_exclusions(_without_fields(new_calls, ("type",), "product.master"))
     assert new_calls == base_calls, "the product.master query changed"
 
 
@@ -283,9 +356,14 @@ def test_competitor_products_csv_is_identical_to_base(records):
     # F7b adds the raw channel as the last column; every earlier byte must stay the same.
     base_calls, new_calls = _compare("ml_model/odoo_api_competitor_products.py",
                                      "ml_model/competitor_products_from_odoo.csv", records,
-                                     added_last_column="Source channel")
+                                     added_last_column="Source channel",
+                                     added_columns=("Product name", "Source", "Link"))
     if not _base_filters_by_company(base_calls):  # base before 2026-11-29: unfiltered
         new_calls = _without_company_filter(new_calls, ["company_id", "in", [KSA_COMPANY_ID, False]])
+    # 2026-12-06: the per-SKU competitor lines need each row's name, source and link.
+    new_calls = _without_fields(new_calls, ("name", "source", "link"))
+    # 2026-12-06: competitor prices dated before 2024 are not read (the fake Odoo ignores the domain).
+    new_calls = _without_date_cutoff(new_calls)
     assert new_calls == base_calls, "the competitor.product query changed"
 
 

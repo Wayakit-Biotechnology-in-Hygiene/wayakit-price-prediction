@@ -4,6 +4,9 @@ ml_model/competitor_products_from_odoo.csv.
 Only records of the KSA company, or with no company, are read (`company_id`, from
 `pi_odoo.get_ksa_company`): the Odoo user also sees the Mexico and Colombia companies (2026-11-29).
 
+Since 2026-12-06 (Mafer: old competitor prices must not count) records dated before `MIN_COMPETITOR_DATE`
+are not read; records with no date are still read. Nothing is deleted in Odoo.
+
 Importing this module does not read secrets or connect to Odoo: that happens in `main()`.
 `fetch_competitor_products()` takes an `OdooSession` (pi_odoo) so tests can pass a fake `models`.
 Any failure (secrets, authentication, query, 0 records, write) exits with code 1.
@@ -36,6 +39,9 @@ FIELDS_TO_GET = [
     'uom',                   # -> 'Unit of measurement [mL,g,units]'
     'price_unit_sar',
     'company',
+    'name',                  # -> 'Product name' (shown in Odoo next to each price suggestion)
+    'source',                # -> 'Source' (the store or site)
+    'link',                  # -> 'Link'
 ]
 
 CHANNEL_MAP = {
@@ -74,17 +80,28 @@ FINAL_COLUMNS_ORDER = [
 # store in Saudi Arabia, one of the "Saudi reference" prices of the B2C market ceiling (F7b).
 # Last column, so every earlier column keeps its bytes.
 SOURCE_CHANNEL_COLUMN = 'Source channel'
+# Identity of each competitor row, so Odoo can list the competitors behind a suggestion. Appended
+# after `Source channel` so every earlier column keeps its bytes. '' when the record has none.
+IDENTITY_COLUMNS = {'name': 'Product name', 'source': 'Source', 'link': 'Link'}
 
 
-def build_domain(company_id: int) -> list:
-    """`competitor.product` domain: records of the KSA company or with no company set."""
-    return [['company_id', 'in', [company_id, False]]]
+# Competitor prices dated before this day are ignored (Mafer, 2026-12-06: 86 KSA records are from 2020,
+# 2 from 2022 and 2023). ISO date, compared by Odoo as a date.
+MIN_COMPETITOR_DATE = '2024-01-01'
 
 
-def fetch_competitor_products(session: OdooSession, company_id: int) -> list:
-    """Reads the KSA company's `competitor.product` records (one `search_read` call)."""
-    logger.info(f"Searching records in Odoo model '{MODEL_NAME}' of company id {company_id}...")
-    records = session.execute(MODEL_NAME, 'search_read', build_domain(company_id), fields=FIELDS_TO_GET)
+def build_domain(company_id: int, min_date: str = MIN_COMPETITOR_DATE) -> list:
+    """`competitor.product` domain: records of the KSA company or with no company set, dated
+    `min_date` or later (records with no date are kept: nothing to judge them by)."""
+    return [['company_id', 'in', [company_id, False]],
+            '|', ['date', '=', False], ['date', '>=', min_date]]
+
+
+def fetch_competitor_products(session: OdooSession, company_id: int, min_date: str = MIN_COMPETITOR_DATE) -> list:
+    """Reads the KSA company's `competitor.product` records dated `min_date` or later (one `search_read` call)."""
+    logger.info(f"Searching records in Odoo model '{MODEL_NAME}' of company id {company_id} "
+                f"dated {min_date} or later...")
+    records = session.execute(MODEL_NAME, 'search_read', build_domain(company_id, min_date), fields=FIELDS_TO_GET)
     logger.info(f"{len(records)} competitor products found.")
     return records
 
@@ -94,7 +111,8 @@ def records_to_dataframe(records: list) -> pd.DataFrame:
 
     Many2one fields (`[id, 'name']`) keep only the name; channel and unit codes are mapped
     to their labels ('Unknown' when not recognized); the date becomes DD/MM/YYYY. The raw
-    channel code is kept in the last column, `Source channel` (F7b).
+    channel code is kept in `Source channel` (F7b); after it come the competitor's `Product name`,
+    `Source` and `Link`.
     """
     df = pd.DataFrame(records)
 
@@ -119,6 +137,9 @@ def records_to_dataframe(records: list) -> pd.DataFrame:
     df_final['Date'] = pd.to_datetime(df_final['Date']).dt.strftime('%d/%m/%Y')
     df_final[SOURCE_CHANNEL_COLUMN] = [
         str(v).strip().lower() if isinstance(v, str) else '' for v in raw_channel]
+    for field, column in IDENTITY_COLUMNS.items():
+        raw = df[field] if field in df.columns else pd.Series([None] * len(df), index=df.index)
+        df_final[column] = [v.strip() if isinstance(v, str) else '' for v in raw]
     return df_final
 
 

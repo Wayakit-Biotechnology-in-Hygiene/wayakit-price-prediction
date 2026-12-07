@@ -13,6 +13,7 @@ TARGET_MAP = {
     'Home': ['amazon', 'saco', 'noon', 'gogreen'],
     'Automotive': ['amazon', 'saco', 'noon'],
     'Pets': ['amazon', 'noon'],
+    'Babies': ['amazon', 'noon'],            # new B2C subindustry of Households (Mafer, 2026-12-06)
     'Aviation': ['aerosense'],
     'Airports': ['fine'],
     'Restaurants': ['fine'],
@@ -24,6 +25,12 @@ TARGET_MAP = {
     'Hotels': ['fine', 'gogreen', 'officesupply'],
     'Healthcare': ['fine', 'saco'],
     'Industrial facilities': ['fine', 'gogreen', 'officesupply'],
+}
+
+# Types that are never searched on the sites, by subindustry and base keyword (the type name after the
+# first '-', lower case). Babies kit and brush: not applicable to a competitor search (Mafer, 2026-12-06).
+NOT_SEARCHED = {
+    'Babies': ['baby kit', 'baby drinkware cleaning brush'],
 }
 
 # GoGreen in B2C (Home) keeps sizes up to 4 L, Wayakit's largest B2C size: its 5, 20 and 30 L

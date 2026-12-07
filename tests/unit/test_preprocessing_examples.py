@@ -173,8 +173,10 @@ def test_f6_seller_and_origin_columns_are_read_c08(tmp_path, monkeypatch):
     assert old_volume["origin"].tolist() == ["unknown"] * 4
     assert new_volume["origin"].tolist() == ["local", "imported", "unknown", "unknown"]  # last: Odoo row
     assert new_units["origin"].tolist() == ["local"]
-    pd.testing.assert_frame_equal(old_volume.drop(columns="origin"), new_volume.drop(columns="origin"))
-    pd.testing.assert_frame_equal(old_units.drop(columns="origin"), new_units.drop(columns="origin"))
+    # `comp_source` (2026-12-06) is the one other column that follows the new rows' own `source`.
+    differing = ["origin", "comp_source"]
+    pd.testing.assert_frame_equal(old_volume.drop(columns=differing), new_volume.drop(columns=differing))
+    pd.testing.assert_frame_equal(old_units.drop(columns=differing), new_units.drop(columns=differing))
     assert len(new_volume) == 4 and len(new_units) == 1  # 3 scraped + the Odoo row; 1 per-piece row
 
 
@@ -354,3 +356,23 @@ def test_sizes_sold_on_one_page_are_separate_products(wrong_first):
     rows = ([wrong, right] if wrong_first else [right, wrong]) + others
     flags = preprocessing.price_per_liter_outliers(pd.DataFrame(rows)).tolist()
     assert flags == ([True, False] if wrong_first else [False, True]) + [False] * 3
+
+
+def test_competitor_identity_is_carried_to_the_processed_files(tmp_path, monkeypatch):
+    """2026-12-06: every row keeps who it is (title, store, link, ISO date) for the competitors listed
+    in Odoo. Scraper rows read `product`, `source`, `url`, `date`; Odoo rows `Product name`, `Source`,
+    `Link` and `Date` (DD/MM/YYYY). An Odoo CSV from before this feature has none of them: ''."""
+    odoo = {**ODOO_ROW, "Date": "14/03/2025", "Product name": " Fake Baby wash 500 mL ", "Source": "Al Nahdi",
+            "Link": "https://nahdi.example/p"}
+    (tmp_path / "a").mkdir()
+    volume, _ = _run_main(tmp_path / "a", monkeypatch, [_scraper_row("Cleaner 500 ml", 10.0, "ml", 500.0)],
+                          [odoo], odoo_columns=ODOO_COLUMNS + ["Product name", "Source", "Link"])
+    assert volume["comp_product"].tolist() == ["Cleaner 500 ml", "Fake Baby wash 500 mL"]
+    assert volume["comp_source"].tolist() == ["Amazon", "Al Nahdi"]
+    assert volume["comp_url"].tolist() == ["https://example.invalid/p", "https://nahdi.example/p"]
+    assert volume["comp_date"].tolist() == ["2026-11-13", "2025-03-14"]
+    (tmp_path / "b").mkdir()
+    volume, _ = _run_main(tmp_path / "b", monkeypatch, [_scraper_row("Cleaner 500 ml", 10.0, "ml", 500.0)])
+    assert volume["comp_product"].tolist() == ["Cleaner 500 ml", ""] or volume["comp_product"].fillna("").tolist() == ["Cleaner 500 ml", ""]
+    assert volume["comp_source"].fillna("").tolist() == ["Amazon", ""]
+    assert volume["comp_date"].tolist() == ["2026-11-13", "2022-11-10"]

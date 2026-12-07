@@ -80,6 +80,8 @@ REMOVED_SOURCES = {"mumzworld"}
 # Sites added on purpose: GoGreen in Home, 2026-11-25 (Mafer: GoGreen is more B2C; Home keeps
 # sizes up to 4 L and searches it with the general keyword).
 ADDED_SITES = {"Home": ("gogreen",)}
+# Subindustries that do not exist in the base: Babies, B2C subindustry of Households (Mafer, 2026-12-06)
+NEW_SUBINDUSTRIES = {"Babies": ["amazon", "noon"]}
 
 
 def _added(row):
@@ -340,7 +342,9 @@ def test_shared_parsers_ai_and_exclusions_are_unchanged(tmp_path):
     assert new_config.MUMZWORLD_EXCLUSIONS == base_config.MUMZWORLD_EXCLUSIONS
     assert new_config.SACO_EXCLUSIONS == base_config.SACO_EXCLUSIONS
     assert new_config.USER_AGENT == base_config.USER_AGENT  # the base Selenium scrapers sent it
-    assert set(new_config.TARGET_MAP) == set(base_config.TARGET_MAP)
+    assert set(new_config.TARGET_MAP) == set(base_config.TARGET_MAP) | set(NEW_SUBINDUSTRIES)
+    for key, sites in NEW_SUBINDUSTRIES.items():
+        assert key in base_config.TARGET_MAP or new_config.TARGET_MAP[key] == sites, f"TARGET_MAP[{key!r}] changed"
     base_has_noon = any("noon" in sites for sites in base_config.TARGET_MAP.values())
     still_removed = _sites_still_removed(base_config.TARGET_MAP)
     still_added = _sites_still_added(base_config.TARGET_MAP)
