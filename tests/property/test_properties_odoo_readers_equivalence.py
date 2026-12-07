@@ -23,6 +23,8 @@ call (`sale.order` `read`) and writes it as a last column, `Order_date`; against
 those are the only other intended differences (`_without_order_dates`).
 Since 2026-12-06 the competitor reader also asks for `name`, `source` and `link` and writes them as the
 `Product name`, `Source` and `Link` columns (`_without_columns`, `_without_fields`).
+Since 2026-12-07 the product reader also asks for `type` (written as `Packaging_type`, for the refill
+rule) and skips the baby kit and the baby drinkware brush (`_without_baby_exclusions`).
 Modules shared by both versions (`pi_odoo`, `log_config`, ...) come from the working tree.
 
 If the base ref does not exist locally the test FAILS (`git fetch origin`), as the ML differential.
@@ -130,14 +132,34 @@ def _without_date_cutoff(calls: list) -> list:
     return out
 
 
-def _without_fields(calls: list, fields: tuple) -> list:
-    """`calls` with `fields` removed from every `fields` kwarg (columns added on purpose).
-    Asserts the new version did ask for all of them."""
+def _without_fields(calls: list, fields: tuple, model_name: str = "competitor.product") -> list:
+    """`calls` with `fields` removed from every `fields` kwarg of `model_name` (columns added on
+    purpose). Asserts the new version did ask for all of them."""
     out = []
     for model, method, args, kwargs in calls:
-        if model == "competitor.product" and "fields" in kwargs:
+        if model == model_name and "fields" in kwargs:
             assert all(f in kwargs["fields"] for f in fields), (model, kwargs["fields"])
             kwargs = {**kwargs, "fields": [f for f in kwargs["fields"] if f not in fields]}
+        out.append((model, method, args, kwargs))
+    return out
+
+
+BABY_EXCLUSIONS = ("B3-Baby kit", "B2-Baby drinkware cleaning brush")
+
+
+def _without_baby_exclusions(calls: list) -> list:
+    """`calls` with the 2026-12-07 baby kit and brush removed from the product.master exclusion list.
+    Asserts the new version did exclude both."""
+    out = []
+    for model, method, args, kwargs in calls:
+        if model == "product.master" and args:
+            domain = []
+            for condition in args[0]:
+                if isinstance(condition, list) and condition[:2] == ["type_of_product_id.name", "not in"]:
+                    assert all(name in condition[2] for name in BABY_EXCLUSIONS), condition
+                    condition = condition[:2] + [[n for n in condition[2] if n not in BABY_EXCLUSIONS]]
+                domain.append(condition)
+            args = [domain] + list(args[1:])
         out.append((model, method, args, kwargs))
     return out
 
@@ -318,7 +340,10 @@ sale_line = st.fixed_dictionaries({
 # --- tests --------------------------------------------------------------------------------------
 @given(st.lists(product_record, min_size=1, max_size=6))
 def test_products_csv_is_identical_to_base(records):
-    base_calls, new_calls = _compare("ml_model/odoo_api_products.py", "ml_model/wayakit_products.csv", records)
+    base_calls, new_calls = _compare("ml_model/odoo_api_products.py", "ml_model/wayakit_products.csv", records,
+                                     added_columns=("Packaging_type",))
+    # 2026-12-07: `type` for the refill rule; the baby kit and brush are not predicted.
+    new_calls = _without_baby_exclusions(_without_fields(new_calls, ("type",), "product.master"))
     assert new_calls == base_calls, "the product.master query changed"
 
 

@@ -299,7 +299,8 @@ Since 2026-11-25 (decision of that day). `3_predicted_prices.py` compares each S
 - **Held prices:** a previous row with a `hold_reason` was never uploaded, so it never brakes.
 - **`low_confidence`** (report only): fewer than 3 competitor rows, so the price comes from the model alone. Review these first; Odoo has no field for it yet.
 - **`hold_reason`** (since 2026-11-26): empty when the upload may send the price; otherwise why it is held, and the upload skips the row with a warning (in full mode its previous suggestion is removed with the rest). Reasons: `cost is 0 or missing in Odoo` (no margin floor), `the name says X L but Volume_Liters is Y` (fix the product in Odoo, KSA), `model-only price in Aviation (held for review)` (`HOLD_LOW_CONFIDENCE_SUBINDUSTRIES`).
-- **`family_raised`** (since 2026-11-26): the SKU cost less in total than a smaller SKU of the same subindustry and type, so it was raised to that price (after the margin floor; held SKUs take no part).
+- **`family_raised`** (since 2026-11-26): the SKU cost less in total than a smaller SKU of the same subindustry and type, so it was raised to that price (after the margin floor; held SKUs take no part). Since 2026-12-07 refills and normal SKUs are separate families.
+- **`is_refill`, `refill_lowered`** (since 2026-12-07): `is_refill` is Odoo's `type` `refill` (CSV column `Packaging_type`) or "refill" in the name. `refill_lowered` means the refill cost more than the normal SKU of the same subindustry, type and size minus the packaging it saves (normal cost - refill cost), so it was lowered to that (a cent under the cheapest normal price, never under its own 30 % margin floor or its `market_min_found`, which Odoo would reject). A refill with no normal SKU of its size, or already cheaper, keeps its price. About 30 refills in Odoo are typed `new` or have no type: the name still catches them, but fix the type in Odoo (KSA).
 
 ## Re-uploading suggestions
 

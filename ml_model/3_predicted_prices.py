@@ -43,6 +43,11 @@ SIZE_ADJUST_MAX_RATIO = 4.0
 # Audit 2026-11-26 (Mafer): these subindustries' model-only prices (low_confidence) are held, not
 # uploaded: Aviation has no market reference at all, and its model prices reached 5-20x cost.
 HOLD_LOW_CONFIDENCE_SUBINDUSTRIES = ('Aviation',)
+# Subindustries sold B2C: same list as 2_train_models.py and scraper/main.py (Babies since 2026-12-06).
+B2C_SUBINDUSTRIES = ['Home', 'Automotive', 'Pets', 'Babies']
+# A refill: Odoo product.master `type` 'refill' (CSV column `Packaging_type`, since 2026-12-07), or the
+# word "refill" in the name (about 30 refills in Odoo are typed 'new' or have no type).
+_REFILL_RE = re.compile(r"\brefill\b", re.I)
 # A liquid size written in a product name, "[700 mL Jasmine]", "[4 L]".
 _NAME_SIZE_RE = re.compile(r"\[\s*(\d+(?:[.,]\d+)?)\s*(ml|l)\b", re.I)
 CAT_FEATURES = ['type_of_product', 'subindustry', 'channel', 'generic_product_type', 'industry', 'company']
@@ -128,7 +133,7 @@ def prepare_prediction_data():
 
     # 2. Add 'company' and 'channel' columns.
     df_wayakit['company'] = 'Wayakit'
-    b2c_subindustries = ['home', 'automotive', 'pets']
+    b2c_subindustries = [name.lower() for name in B2C_SUBINDUSTRIES]
     df_wayakit['channel'] = np.where(df_wayakit['subindustry'].str.lower().isin(b2c_subindustries), 'B2C', 'B2B')
     
     logger.info(f"✅ Prepared {len(df_wayakit)} products for prediction.")
@@ -330,7 +335,15 @@ def generate_predictions(df_wayakit, model_vol, model_unit, vol_cols, unit_cols,
     5. x size, then the margin floor (`apply_margin_floor`: a margin of at least 30 % on the price), which always wins.
     6. Family rule (`family_floor`, audit 2026-11-26): a SKU never costs less in total than a
        smaller SKU of the same subindustry, type and kind; it is raised to that price
-       (`family_raised`). Raising keeps the margin floor. Held SKUs take no part.
+       (`family_raised`). Raising keeps the margin floor. Held SKUs take no part. Refills
+       (`is_refill`) and normal SKUs are separate families.
+    7. Refill rule (`refill_rule`, Mafer 2026-12-07, decision card "Restar el ahorro de envase"): a
+       refill costs at most the price of the normal SKU of the same subindustry, type, kind and
+       size minus the packaging it saves (normal cost - refill cost), never under its own margin
+       floor or its market minimum (Odoo rejects a price under `market_min_found`), and otherwise a
+       cent under that normal SKU (`refill_lowered`). A refill already cheaper
+       than that keeps its price; one with no normal SKU of its size keeps it too. Then the family
+       rule runs again, so a larger refill still never costs less than a smaller one.
 
     With `lines` (a list), the competitor rows behind each SKU's band are appended to it
     (`competitor_lines`), one `report_row` per input row; the report itself does not change.
@@ -448,10 +461,14 @@ def generate_predictions(df_wayakit, model_vol, model_unit, vol_cols, unit_cols,
     finals = [apply_margin_floor(item['pu'] * item['size'], item['row']['Unit_cost_SAR']) for item in items]
     lows = [_market_columns(item)['competitors_count'] < MIN_COMPETITORS_FOR_CLAMP for item in items]
     holds = [hold_reason(item['row'], item['kind'] is not None, low) for item, low in zip(items, lows)]
-    raised = family_floor(items, finals, eligible=[not reason for reason in holds])
+    eligible = [not reason for reason in holds]
+    raised = family_floor(items, finals, eligible=eligible)
+    lowered = refill_rule(items, finals, eligible=eligible)
+    raised = [first or second for first, second in zip(raised, family_floor(items, finals, eligible=eligible))]
 
     report_list = []
-    for item, final_price, family_raised, low_confidence, held in zip(items, finals, raised, lows, holds):
+    for item, final_price, family_raised, refill_lowered, low_confidence, held in zip(
+            items, finals, raised, lowered, lows, holds):
         row, band, size = item['row'], item['band'], item['size']
         cost = row['Unit_cost_SAR']
         profit_margin = ((final_price - cost) / cost) * 100 if cost > 0 else 0
@@ -483,6 +500,8 @@ def generate_predictions(df_wayakit, model_vol, model_unit, vol_cols, unit_cols,
             'previous_price': item['previous_price'],
             'stability_limited': item['limited'],
             'family_raised': family_raised,
+            'is_refill': is_refill(row),
+            'refill_lowered': refill_lowered,
             'hold_reason': held,
         })
 
@@ -491,7 +510,7 @@ def generate_predictions(df_wayakit, model_vol, model_unit, vol_cols, unit_cols,
 
 def family_floor(items, finals, eligible=None):
     """Raises `finals` in place so that no SKU costs less in total than a strictly smaller SKU of
-    the same subindustry, type of product and kind (volume or pieces); returns, per item, True
+    the same subindustry, type of product, kind (volume or pieces) and refill flag; returns, per item, True
     where it raised the price. Items without a size, and those not `eligible` (held from the
     upload: their size or cost may be wrong), are left alone and never set another's price. The new price is a smaller
     SKU's final price, which already holds its own margin floor, and it is only ever raised, so the
@@ -503,7 +522,8 @@ def family_floor(items, finals, eligible=None):
         if item['kind'] is None or not finals[index] > 0 or not eligible[index]:
             continue
         row = item['row']
-        families.setdefault((row.get('subindustry'), row.get('type_of_product'), item['kind']), []).append(index)
+        families.setdefault((row.get('subindustry'), row.get('type_of_product'), item['kind'], is_refill(row)),
+                            []).append(index)
     for members in families.values():
         members.sort(key=lambda index: items[index]['size'])
         dearest_smaller, position = 0.0, 0
@@ -516,6 +536,58 @@ def family_floor(items, finals, eligible=None):
             dearest_smaller = max([dearest_smaller] + [finals[index] for index in same_size])
             position += len(same_size)
     return raised
+
+
+def is_refill(row):
+    """True for a refill: Odoo `type` 'refill' (`Packaging_type`) or "refill" in the product name."""
+    return (_text(row.get('Packaging_type')).strip().lower() == 'refill'
+            or bool(_REFILL_RE.search(_text(row.get('Product_Name')))))
+
+
+def refill_rule(items, finals, eligible=None):
+    """Lowers `finals` in place so that a refill costs at most its normal SKU's price minus the
+    packaging it saves; returns, per item, True where it lowered the price (Mafer, 2026-12-07).
+
+    The normal SKUs of a refill are the sized, non-refill items of the same subindustry, type of
+    product, kind and size, with a price and `eligible` (not held). For each of them the refill's
+    target is `normal price - (normal cost - refill cost)` (a saving below 0 counts as 0), and the
+    lowest target wins; it is then kept a cent under the cheapest normal price and raised to the
+    refill's own margin floor (`apply_margin_floor`) and to its uploaded `market_min_found` (Odoo
+    rejects a price under it). The refill only ever goes down, so a refill already cheaper keeps its
+    price, and so does one with no normal SKU of its size, a held one or one whose floors are not
+    under its price.
+    """
+    lowered = [False] * len(items)
+    eligible = [True] * len(items) if eligible is None else eligible
+    normals = {}
+    for index, item in enumerate(items):
+        if item['kind'] is None or not finals[index] > 0 or not eligible[index] or is_refill(item['row']):
+            continue
+        row = item['row']
+        normals.setdefault((row.get('subindustry'), row.get('type_of_product'), item['kind'], item['size']),
+                           []).append(index)
+    for index, item in enumerate(items):
+        row = item['row']
+        if item['kind'] is None or not finals[index] > 0 or not eligible[index] or not is_refill(row):
+            continue
+        siblings = normals.get((row.get('subindustry'), row.get('type_of_product'), item['kind'], item['size']))
+        if not siblings:
+            continue
+        cost = _cost(row)
+        targets = [finals[other] - max(_cost(items[other]['row']) - cost, 0.0) for other in siblings]
+        target = min(min(targets), round(min(finals[other] for other in siblings) - 0.01, 2))
+        # Odoo rejects a suggestion under its uploaded market minimum (`_get_ai_suggestion`), and a
+        # rejected 0.7 L can switch its whole family to cost-plus: never go under it.
+        price = max(apply_margin_floor(target, cost), _market_columns(item)['market_min_found'])
+        if price < finals[index]:
+            finals[index], lowered[index] = price, True
+    return lowered
+
+
+def _cost(row):
+    """The row's unit cost, 0 when missing or not positive."""
+    cost = _number(row.get('Unit_cost_SAR'))
+    return cost if cost > 0 else 0.0
 
 
 def name_size_liters(name):
