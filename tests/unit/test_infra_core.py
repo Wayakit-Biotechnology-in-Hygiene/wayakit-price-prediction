@@ -68,8 +68,8 @@ def test_names_and_constants():
     assert config.METRICS_NAMESPACE == "PriceIntelligence"
     assert config.BUCKET_PREFIXES == ("data/", "models/", "state/", "logs/", "releases/")
     assert config.RELEASES_CURRENT_KEY == "releases/current"
-    assert config.DEPLOY_OIDC_SUBJECT == (
-        "repo:Wayakit-Biotechnology-in-Hygiene/wayakit-price-prediction:ref:refs/heads/main")
+    assert config.DEPLOY_OIDC_SUBJECT == ("repo:Wayakit-Biotechnology-in-Hygiene@344936205/"
+                                          "wayakit-price-prediction@1077140649:ref:refs/heads/main")
 
 
 def test_config_matches_the_application_code():
