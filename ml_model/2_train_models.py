@@ -56,6 +56,12 @@ ELASTICITY_MIN_ROWS = 3
 ELASTICITY_BOUNDS = (-1.0, -0.3)
 ELASTICITY_DEFAULT = -0.6
 ELASTICITY_FILE = 'vol_size_elasticity.joblib'
+# RandomForest settings of both models. min_samples_leaf=1 and extended features chosen by holdout
+# with real data (Jul 2026): volumetric MAPE 60%->44% and MAE on Wayakit rows 27.4->16.3 SAR vs the
+# previous config.
+RF_PARAMS = dict(n_estimators=300, random_state=42, min_samples_leaf=1, oob_score=True, n_jobs=-1)
+# Categorical features of both models (one-hot encoded by encode_features).
+CAT_FEATURES = ['type_of_product', 'subindustry', 'channel', 'generic_product_type', 'industry', 'company']
 # Company values that name no brand: such rows are never collapsed as variants of each other.
 UNKNOWN_BRANDS = {'', 'brand not found', 'company not found', 'unknown', 'n/a', 'na', 'none', 'nan', 'generic'}
 
@@ -217,10 +223,10 @@ def size_curve_rows(df_vol):
     }, columns=MARKET_ROWS_COLUMNS)
 
 
-def save_size_elasticity(df_vol, model_dir):
+def size_elasticities(df_vol):
     """Estimates the elasticity (`estimate_size_elasticity`) on `df_vol` (volumetric competitor rows,
-    collapsed and not trimmed) once over every row and once per channel, logs them and saves a dict
-    {channel: b, '': pooled b} to ELASTICITY_FILE next to the models. Bulk B2B prices fall less
+    collapsed and not trimmed) once over every row and once per channel, logs them and returns a dict
+    {channel: b, '': pooled b}. Bulk B2B prices fall less
     with size than retail ones (2026-11-25 data with these fixes: pooled -0.76, B2B -0.63, B2C -0.85), so each SKU uses
     its own channel's b; a channel that cannot be estimated gets the pooled one."""
     def estimate(rows, label):
@@ -241,6 +247,12 @@ def save_size_elasticity(df_vol, model_dir):
         for channel in sorted(set(channels) - {''}):
             b = estimate(df_vol[channels == channel], channel)
             elasticities[channel] = elasticities[''] if b is None else b
+    return elasticities
+
+
+def save_size_elasticity(df_vol, model_dir):
+    """`size_elasticities(df_vol)`, saved to ELASTICITY_FILE next to the models."""
+    elasticities = size_elasticities(df_vol)
     joblib.dump(elasticities, os.path.join(model_dir, ELASTICITY_FILE))
     return elasticities
 
@@ -316,9 +328,7 @@ def train_and_evaluate(X, y, label, sample_weight=None):
     `sample_weight` (one per row, or None) is passed to both fits; when every weight is 1 it is
     dropped, so the models are exactly those of an unweighted fit.
     """
-    # min_samples_leaf=1 and extended features chosen by holdout with real data (Jul 2026):
-    # volumetric MAPE 60%->44% and MAE on Wayakit rows 27.4->16.3 SAR vs the previous config.
-    rf_params = dict(n_estimators=300, random_state=42, min_samples_leaf=1, oob_score=True, n_jobs=-1)
+    rf_params = RF_PARAMS
 
     if sample_weight is not None:
         sample_weight = np.asarray(sample_weight, dtype=float)
@@ -367,18 +377,19 @@ def save_market_stats(vol_rows, unit_rows, model_dir):
     joblib.dump(market_stats(unit_rows), os.path.join(model_dir, 'unit_market_stats.joblib'))
     logger.info("✅ Market rows and stats saved.")
 
-def main(today=None):
-    """
-    Orchestrates the entire training process: loading, preparation,
-    training and saving models. Errors propagate: the `__main__` block logs them and exits with 1.
-    `today` (the reference date of the quote recency weights) defaults to the run date (UTC).
-    """
-    # Data loading
-    df_quotes, df_products, df_vol_comp, df_unit_comp = load_training_data()
+def build_training_frames(df_quotes, df_products, df_vol_comp, df_unit_comp, today):
+    """The training data of both models, as `main` builds it (also read by benchmark_phase0.py).
 
+    Wayakit quotes joined to the catalog and weighted by recency (`today` is the reference date);
+    competitor rows without implausible sizes, identical variants collapsed, trimmed per type.
+    Returns a dict: `train_vol` / `train_unit` (competitor + Wayakit rows, with `sample_weight`;
+    `Product_ID` on the Wayakit rows, NaN on competitor rows, never a feature),
+    `vol_collapsed` (volumetric competitor rows collapsed, not trimmed: the elasticity's input) and
+    `vol_cleaned` / `unit_cleaned` (trimmed competitor rows: the market rows' input).
+    """
     # Wayakit data preparation
     df_wayakit_base = prepare_wayakit_training_data(df_quotes, df_products)
-    df_wayakit_base = add_quote_weights(df_wayakit_base, today or datetime.now(timezone.utc).date())
+    df_wayakit_base = add_quote_weights(df_wayakit_base, today)
 
     # Trimming per type (not for small types), after dropping implausible sizes and collapsing
     # identical variants (one competitor product, one row).
@@ -398,7 +409,7 @@ def main(today=None):
     df_wayakit_vol_train['price_per_liter'] = df_wayakit_vol_train['approved_quote_price'] / df_wayakit_vol_train['volume_liters']
     df_wayakit_vol_train['price_sar'] = df_wayakit_vol_train['approved_quote_price']
     df_wayakit_vol_train['unit_of_measurement'] = np.where(df_wayakit_vol_train['volume_liters'] < 1, 'ml', 'l')
-    df_wayakit_vol_train_final = df_wayakit_vol_train[cols_vol + ['sample_weight']].dropna(subset=['price_per_liter'])
+    df_wayakit_vol_train_final = df_wayakit_vol_train[cols_vol + ['sample_weight', 'Product_ID']].dropna(subset=['price_per_liter'])
 
 
     df_wayakit_unit_train = df_wayakit_base[df_wayakit_base['Pack_quantity_Units'] > 0].copy()
@@ -406,7 +417,7 @@ def main(today=None):
     df_wayakit_unit_train['price_sar'] = df_wayakit_unit_train['approved_quote_price']
     df_wayakit_unit_train['total_quantity'] = pd.to_numeric(df_wayakit_unit_train['Pack_quantity_Units'])
     df_wayakit_unit_train['unit_of_measurement'] = 'units'
-    df_wayakit_unit_train_final = df_wayakit_unit_train[cols_unit + ['sample_weight']].dropna(subset=['price_per_item'])
+    df_wayakit_unit_train_final = df_wayakit_unit_train[cols_unit + ['sample_weight', 'Product_ID']].dropna(subset=['price_per_item'])
 
 
     # Competitor rows weigh 1; Wayakit quotes carry their recency weight (add_quote_weights).
@@ -417,19 +428,39 @@ def main(today=None):
     
     logger.info(f"Total data for volumetric training: {len(df_train_vol)} rows.")
     logger.info(f"Total data for unit training: {len(df_train_unit)} rows.")
+    return {'train_vol': df_train_vol, 'train_unit': df_train_unit, 'vol_collapsed': df_vol_comp,
+            'vol_cleaned': df_vol_comp_cleaned, 'unit_cleaned': df_unit_comp_cleaned}
+
+
+def encode_features(df_train, size_col):
+    """The model's features: `size_col` plus CAT_FEATURES one-hot encoded (drop_first), missing
+    categories as 'Desconocido'. approved_quote_price is never a feature: it is the target's
+    numerator in Wayakit rows (leakage)."""
+    features = [size_col] + CAT_FEATURES
+    return pd.get_dummies(df_train[features].fillna('Desconocido'), columns=CAT_FEATURES, drop_first=True)
+
+
+def main(today=None):
+    """
+    Orchestrates the entire training process: loading, preparation,
+    training and saving models. Errors propagate: the `__main__` block logs them and exits with 1.
+    `today` (the reference date of the quote recency weights) defaults to the run date (UTC).
+    """
+    # Data loading
+    df_quotes, df_products, df_vol_comp, df_unit_comp = load_training_data()
+    frames = build_training_frames(df_quotes, df_products, df_vol_comp, df_unit_comp,
+                                   today or datetime.now(timezone.utc).date())
+    df_train_vol, df_train_unit = frames['train_vol'], frames['train_unit']
+    df_vol_comp, df_vol_comp_cleaned, df_unit_comp_cleaned = (
+        frames['vol_collapsed'], frames['vol_cleaned'], frames['unit_cleaned'])
 
     # --- Model training and saving (your original logic) ---
     logger.info("--- 5. Training and saving models ---")
-    # approved_quote_price left out of the features: it is the target's numerator in Wayakit rows (leakage)
-    cat_features = ['type_of_product', 'subindustry', 'channel', 'generic_product_type', 'industry', 'company']
-
-    features_vol = ['volume_liters'] + cat_features
-    X_vol_encoded = pd.get_dummies(df_train_vol[features_vol].fillna('Desconocido'), columns=cat_features, drop_first=True)
+    X_vol_encoded = encode_features(df_train_vol, 'volume_liters')
     model_vol = train_and_evaluate(X_vol_encoded, df_train_vol['price_per_liter'], 'volumetric',
                                    sample_weight=df_train_vol['sample_weight'])
 
-    features_unit = ['total_quantity'] + cat_features
-    X_unit_encoded = pd.get_dummies(df_train_unit[features_unit].fillna('Desconocido'), columns=cat_features, drop_first=True)
+    X_unit_encoded = encode_features(df_train_unit, 'total_quantity')
     model_unit = train_and_evaluate(X_unit_encoded, df_train_unit['price_per_item'], 'unit',
                                     sample_weight=df_train_unit['sample_weight'])
 
