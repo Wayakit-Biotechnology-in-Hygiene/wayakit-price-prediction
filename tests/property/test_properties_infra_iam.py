@@ -312,7 +312,7 @@ def test_trust_policies(account):
     assert deploy[0]["Condition"] == {"StringEquals": {
         "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
         "token.actions.githubusercontent.com:sub":
-            "repo:Wayakit-Biotechnology-in-Hygiene/wayakit-price-prediction:ref:refs/heads/main"}}
+            "repo:Wayakit-Biotechnology-in-Hygiene@344936205/wayakit-price-prediction@1077140649:ref:refs/heads/main"}}
     sched = scheduler_role.trust_policy(account)["Statement"]
     assert sched == [{"Effect": "Allow", "Principal": {"Service": "scheduler.amazonaws.com"},
                       "Action": "sts:AssumeRole", "Condition": {"StringEquals": {"aws:SourceAccount": account}}}]

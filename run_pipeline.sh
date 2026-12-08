@@ -19,6 +19,10 @@ fi
 ODOO_PRODUCTS_FILE="$PROJECT_DIR/ml_model/wayakit_products.csv"
 ANALYSIS_FILE="$PROJECT_DIR/scraper/analysis-odoo.csv"
 COMPETITORS_FILE="$PROJECT_DIR/scraper/competitors_complete.csv"
+COVERAGE_FILE="$PROJECT_DIR/scraper/coverage_report.csv"
+# One id per run (UTC start time): pi_archive.py stores this run's files under data/runs/<id>/ in
+# the PI bucket, so runs never overwrite each other. Exported so every step sees the same value.
+export PI_RUN_ID="${PI_RUN_ID:-$(date -u '+%Y-%m-%dT%H%M%SZ')}"
 
 # --- Logging Functions ---
 log_message() {
@@ -222,6 +226,9 @@ run_command "python scraper/odoo_api_connection_products.py --input_odoo_product
 # The previous competitors file is NOT deleted: scraper/main.py writes to a temporary file and
 # replaces it only when the scraping succeeds (C02).
 run_command "timeout 30h python scraper/main.py --analysis_file '$ANALYSIS_FILE' --output_mode overwrite --output_file '$COMPETITORS_FILE'" "3. Run scraping" || exit 1
+# History of competitor prices (Mafer, 2026-12-06): each run's scraping results are copied to S3
+# (data/runs/$PI_RUN_ID/) before anything else can fail. A failed archive stops the run like any step.
+run_command "timeout 15m python pi_archive.py '$COMPETITORS_FILE' '$COVERAGE_FILE'" "3b. Archive the scraping results to S3" || exit 1
 run_command "python ml_model/odoo_api_cotizations.py" "4a. Fetch quotations from Odoo" || exit 1
 run_command "python ml_model/odoo_api_competitor_products.py" "4b. Fetch competitor products from Odoo" || exit 1
 

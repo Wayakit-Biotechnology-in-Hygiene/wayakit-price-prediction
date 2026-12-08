@@ -112,15 +112,19 @@ def test_competitor_products_map_channel_uom_and_date():
         {"date": "2026-11-14", "product_channel": "retail", "classification_id": [1, "H1-Floor cleaner"],
          "product_category": "Home", "subindustry_id": [2, "Home"], "industry_id": [3, "Home care"],
          "generic_product_type": "Cleaner", "total_quantity": 500.0, "uom": "ml", "price_unit_sar": 9.5,
-         "company": "Fake brand"},
+         "company": "Fake brand", "name": " Fake wash 500 ml ", "source": "Al Nahdi", "link": "https://x.test/a"},
         {"date": "2026-01-02", "product_channel": "weird", "classification_id": False,
          "product_category": False, "subindustry_id": False, "industry_id": False,
          "generic_product_type": False, "total_quantity": 3.0, "uom": "kg", "price_unit_sar": 1.0,
          "company": False},
     ])
     assert df["Channel"].tolist() == ["B2C", "Unknown"]
-    # F7b: the raw channel survives the B2C folding, as the last column.
-    assert df["Source channel"].tolist() == ["retail", "weird"] and df.columns[-1] == "Source channel"
+    # F7b: the raw channel survives the B2C folding, right after the original columns; the competitor's
+    # identity (2026-12-06) comes last, '' when the record has none.
+    assert df["Source channel"].tolist() == ["retail", "weird"]
+    assert list(df.columns[-4:]) == ["Source channel", "Product name", "Source", "Link"]
+    assert df["Product name"].tolist() == ["Fake wash 500 ml", ""]
+    assert df["Source"].tolist() == ["Al Nahdi", ""] and df["Link"].tolist() == ["https://x.test/a", ""]
     assert df["Unit of measurement [mL,g,units]"].tolist() == ["mL", "Unknown"]
     assert df["Date"].tolist() == ["14/11/2026", "02/01/2026"]
     assert df.loc[1, "Type of product"] is None
@@ -166,7 +170,16 @@ def test_competitor_products_read_only_the_ksa_company_or_no_company(tmp_path):
     session = OdooSession(models=models, db="FAKE-db", uid=1, api_token="FAKE-token")
     assert m.main(["--output", str(tmp_path / "c.csv")], session=session) == 0
     assert models.calls == [("res.company", "search_read"), ("competitor.product", "search_read")]
-    assert models.args[1][0] == [["company_id", "in", [7, False]]]
+    assert models.args[1][0][0] == ["company_id", "in", [7, False]]
+
+
+def test_competitor_products_dated_before_the_cutoff_are_not_read():
+    """Mafer, 2026-12-06: the 2020 prices must not count; undated records are still read."""
+    m = load_module("ml_model/odoo_api_competitor_products.py")
+    assert m.MIN_COMPETITOR_DATE == "2024-01-01"
+    assert m.build_domain(7) == [["company_id", "in", [7, False]],
+                                 "|", ["date", "=", False], ["date", ">=", "2024-01-01"]]
+    assert m.build_domain(7, "2025-06-01")[-1] == ["date", ">=", "2025-06-01"]
 
 
 def test_products_read_has_no_company_filter_because_product_master_has_no_company():

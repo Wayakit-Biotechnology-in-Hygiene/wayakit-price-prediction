@@ -24,7 +24,7 @@ pytestmark = pytest.mark.e2e
 PRICE_COLUMNS = ["cost_per_unit", "predicted_price", "predicted_price_per_unit", "model_price_per_unit",
                  "porcentaje_de_ganancia", "market_min_found", "market_max_found", "model_confidence",
                  "market_median_found", "market_p75_found"]
-FLOOR_FACTOR = 1.30  # `MARGIN_FLOOR` in `3_predicted_prices.py`
+FLOOR_FACTOR = 1 / (1 - 0.30)  # cost / 0.70: `MIN_MARGIN` in `3_predicted_prices.py`
 MIN_COMPETITORS_FOR_CLAMP = 3  # `MIN_COMPETITORS_FOR_CLAMP` in `3_predicted_prices.py`
 # The report rounds to 2 decimals and goes through CSV; 0.01 covers rounding on both sides.
 ROUND_TOL = 0.01
@@ -106,7 +106,7 @@ def test_report_has_no_nan_prices(report):
 
 
 def test_final_price_respects_the_margin_floor(report):
-    # Since F7a the floor is rounded up to the cent: the price is never below cost × 1.30.
+    # Since F7a the floor is rounded up to the cent: the price is never below cost / 0.70.
     floor = report["cost_per_unit"] * FLOOR_FACTOR
     bad = report["predicted_price"] < floor - 1e-9 * np.maximum(1.0, floor)
     assert not bad.any(), _fail_rows(report, bad, ["Product_ID", "cost_per_unit", "predicted_price"],
@@ -168,12 +168,13 @@ def test_clamp_to_market_range(report):
 
 def test_family_rule_orders_total_prices(report):
     """2026-11-26 (D4): among SKUs not held from the upload, none costs less in total than a strictly
-    smaller SKU of the same subindustry, type and kind; a raised SKU costs exactly the dearest one."""
+    smaller SKU of the same subindustry, type, kind and refill flag (2026-12-07: refills and normal SKUs
+    are separate families); a raised SKU costs exactly the dearest one."""
     assert report["family_raised"].dtype == bool
     sized = report[report["has_size"] & (report["hold_reason"].fillna("") == "")].copy()
     sized["size"] = sized["volume"].str.split(" ").str[0].astype(float)
     sized["kind"] = sized["volume"].str.split(" ").str[1]
-    for _, family in sized.groupby(["subindustry", "product_type", "kind"]):
+    for _, family in sized.groupby(["subindustry", "product_type", "kind", "is_refill"]):
         for _, row in family.iterrows():
             smaller = family.loc[family["size"] < row["size"], "predicted_price"]
             if len(smaller):
@@ -235,7 +236,12 @@ def test_models_saved_and_loadable(run):
         assert len(stats) > 0 and not math.isnan(float(stats["market_min"].min()))
     for name in ("vol_market_rows.joblib", "unit_market_rows.joblib"):
         rows = joblib.load(model_dir / name)
-        assert rows.columns.tolist() == ["type_of_product", "price_per_unit", "size", "is_reference"]
+        # 2026-12-06: after the band's four columns come the identity columns Odoo lists as the
+        # competitors behind each suggestion (product, brand, source, URL, date...); never used by the band.
+        columns = rows.columns.tolist()
+        assert columns[:4] == ["type_of_product", "price_per_unit", "size", "is_reference"], columns
+        assert set(columns[4:]) <= {"product", "company", "source", "url", "date", "price_sar", "origin",
+                                    "source_channel"}, columns
         # F1 predates F7b: no Odoo retail channel and no scraper origin, so no Saudi reference rows.
         assert rows["is_reference"].dtype == bool and not rows["is_reference"].any()
         assert len(rows) > 0 and (rows["price_per_unit"] > 0).all() and (rows["size"] > 0).all()

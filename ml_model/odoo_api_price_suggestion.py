@@ -3,7 +3,7 @@
 
 Modes:
 - Products without a size (no-size parent templates: `has_size` False or `volume` 0) are never
-  uploaded: their price is only the cost x 1.30 floor (F7a). In full mode their previous
+  uploaded: their price is only the margin floor (F7a). In full mode their previous
   suggestions are removed with the rest.
 - Rows with a `hold_reason` (3_predicted_prices.py, audit 2026-11-26: cost 0, a name whose size
   disagrees with Volume_Liters, Aviation's model-only prices) are not uploaded either; in full
@@ -36,6 +36,17 @@ folder): the new prices are what Odoo now shows, and they are what 3_predicted_p
 stability brake compares the next run against, also when the cleanup then fails. If only that
 copy fails, the upload and the cleanup still go on, and the script exits 1 (see `upload`).
 
+Competitor lines (2026-12-06): 3_predicted_prices.py also writes `COMPETITORS_FILE`, the market rows
+behind each suggestion's band (at most 25 per product). A real upload creates them in
+`product.price.suggestion.competitor`, linked to the suggestion just created (`suggestion_id`,
+`ondelete='cascade'`), in chunks, right after the suggestions are created and before anything else
+happens (the stability-brake state, the cleanup). Deleting the previous suggestions deletes their
+lines with them; the lines are not archived (Odoo shows only the last run's competitors). If the
+lines cannot be created, the new suggestions are deleted again (their lines with them) and the
+upload exits 1 with the previous batch untouched. A missing file means a report from before this
+feature: the suggestions are uploaded with no lines and a warning says so. The Odoo module that
+adds the model must be deployed BEFORE this script runs for real.
+
 Before any write the script confirms the KSA company (`pi_odoo.get_ksa_company`: the only
 company in Saudi Arabia, currency SAR); if there is none, more than one, or its currency is not
 SAR, it exits 1 instead of guessing. `product.price.suggestion` has no company field, so the
@@ -67,6 +78,10 @@ MODEL_NAME = 'product.price.suggestion'
 HISTORY_MODEL_NAME = 'product.price.suggestion.history'
 
 REPORT_FILE = 'ml_model/wayakit_prediction_report.csv'
+COMPETITORS_FILE = 'ml_model/wayakit_prediction_competitors.csv'
+COMPETITORS_DRY_RUN_FILE = 'ml_model/price_suggestion_competitors_dry_run.csv'
+COMPETITOR_MODEL_NAME = 'product.price.suggestion.competitor'
+COMPETITOR_CHUNK = 1000  # lines per `create` call
 DRY_RUN_FILE = 'ml_model/price_suggestion_dry_run.csv'
 PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -169,7 +184,7 @@ def row_to_record(row) -> dict:
 def without_size(df: pd.DataFrame) -> pd.Series:
     """True for report rows of products with no size (no-size parent templates). Pure.
 
-    Their price is only the cost x 1.30 floor, not a suggestion, so they are not uploaded (F7a);
+    Their price is only the margin floor, not a suggestion, so they are not uploaded (F7a);
     the fix is their size in Odoo's product master data. A row is "no size" if the report says
     `has_size` False (since F7a) or its `volume` starts with 0 or less ("0 units").
     """
@@ -206,6 +221,59 @@ def build_records(df: pd.DataFrame) -> tuple:
             skipped.append((position, product_id, str(e)))
             logger.warning(f"Skipping row {position} (Product ID: {product_id}): {e}")
     return records, skipped
+
+
+def kept_report_rows(df: pd.DataFrame, skipped: list) -> list:
+    """The report row (`df` index) of each record `build_records` returned, in order: every row of
+    `df` except the ones in `skipped`. Pure. Needs the report's own integer index (a CSV read, even
+    after filtering), the same assumption `build_records` makes for its row numbers."""
+    skipped_numbers = {number for number, _product_id, _reason in skipped}
+    return [index for index in df.index if (index + 1) not in skipped_numbers]
+
+
+def _line_text(value) -> str:
+    return '' if value is None or (isinstance(value, float) and math.isnan(value)) else str(value).strip()
+
+
+def competitor_records(df_lines: pd.DataFrame, suggestion_ids: dict) -> list:
+    """Competitor lines -> `product.price.suggestion.competitor` records. Pure.
+
+    `df_lines` is the competitors file (`report_row`, `kind`, ...); `suggestion_ids` maps a report
+    row to the ID of the suggestion created for it. Lines of a row with no suggestion (held,
+    without size, skipped) are left out. `size_uom` is 'L' for the volumetric kind and 'units'
+    otherwise; an empty date becomes False.
+    """
+    records = []
+    for _, line in df_lines.iterrows():
+        suggestion_id = suggestion_ids.get(int(line['report_row']))
+        if suggestion_id is None:
+            continue
+        date = _line_text(line.get('date'))
+        records.append({
+            'suggestion_id': suggestion_id,
+            'name': _line_text(line.get('product')),
+            'brand': _line_text(line.get('company')),
+            'source': _line_text(line.get('source')),
+            'url': _line_text(line.get('url')),
+            'capture_date': date[:10] if date else False,
+            'price_sar': _finite_float(line['price_sar'], 'price_sar') if _line_text(line.get('price_sar')) else 0.0,
+            'size': _finite_float(line['size'], 'size'),
+            'size_uom': 'L' if str(line.get('kind')) == 'volume' else 'units',
+            'price_per_unit': _finite_float(line['price_per_unit'], 'price_per_unit'),
+            'origin': _line_text(line.get('origin')),
+            'source_channel': _line_text(line.get('source_channel')),
+            'is_reference': _as_bool(line.get('is_reference')),
+            'sets_min': _as_bool(line.get('sets_min')),
+            'sets_max': _as_bool(line.get('sets_max')),
+            'in_ceiling': _as_bool(line.get('in_ceiling')),
+        })
+    return records
+
+
+def _as_bool(value) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() in ('true', '1')
+    return bool(value) if not (isinstance(value, float) and math.isnan(value)) else False
 
 
 def check_parse_quality(records: list, skipped: list,
@@ -344,7 +412,7 @@ def archive_and_unlink(session: 'OdooSession', previous_ids: list, ids_file: str
 
 def upload(session: 'OdooSession', records: list, run_mode: str,
            ids_file: str = PREVIOUS_IDS_FILE, report_file: str = None,
-           state_file: str = LAST_UPLOADED_REPORT_FILE) -> list:
+           state_file: str = LAST_UPLOADED_REPORT_FILE, competitors: dict = None) -> list:
     """Company guard, then the partial or full flow described in the module docstring.
 
     Returns the IDs of the created records. Raises `UploadError` (or the Odoo exception) on any
@@ -359,6 +427,10 @@ def upload(session: 'OdooSession', records: list, run_mode: str,
     previous batch still runs, and then `StateFileError` is raised so the run exits 1 and the
     pipeline alert fires (a failed cleanup raises its own `UploadError` instead; the state error
     is already in the log).
+
+    With `competitors` (`{'lines': DataFrame, 'rows': [report row of each record]}`), the competitor
+    lines are created right after the suggestions (see the module docstring); if that fails the
+    new suggestions are deleted again and `UploadError` is raised with the previous batch untouched.
     """
     if run_mode not in ('partial', 'full'):
         raise UploadError(f"Unknown run mode '{run_mode}'.")
@@ -398,6 +470,8 @@ def upload(session: 'OdooSession', records: list, run_mode: str,
         ) from e
     new_ids = new_ids if isinstance(new_ids, list) else [new_ids]
     logger.info(f"Created {len(new_ids)} new records.")
+    if competitors is not None:
+        create_competitor_lines(session, new_ids, competitors, previous_ids, ids_file)
     state_error = _save_state(report_file, state_file, len(new_ids)) if report_file else None
 
     if run_mode == 'full' and previous_ids:
@@ -419,6 +493,42 @@ def upload(session: 'OdooSession', records: list, run_mode: str,
             f"Uploaded, but the stability-brake state '{state_file}' was not written "
             f"({type(state_error).__name__}).", new_ids) from state_error
     return new_ids
+
+
+def create_competitor_lines(session: 'OdooSession', new_ids: list, competitors: dict,
+                            previous_ids: list, ids_file: str) -> int:
+    """Creates the competitor lines of the new suggestions (`competitor_records`), in chunks.
+    Returns how many were created. On any failure the new suggestions are deleted again (their
+    lines go with them: `ondelete='cascade'`) and `UploadError` says so; the previous batch was not
+    touched. If that deletion fails too, the error says which IDs are left."""
+    rows = competitors['rows']
+    if len(rows) != len(new_ids):
+        raise UploadError(f"{len(new_ids)} suggestions were created for {len(rows)} records: the competitor "
+                          "lines cannot be matched. Nothing else was touched; the next full upload "
+                          "replaces every current suggestion.")
+    records = competitor_records(competitors['lines'], dict(zip(rows, new_ids)))
+    logger.info(f"Creating {len(records)} competitor lines in '{COMPETITOR_MODEL_NAME}' "
+                f"({COMPETITOR_CHUNK} per call)...")
+    try:
+        for start in range(0, len(records), COMPETITOR_CHUNK):
+            session.execute(COMPETITOR_MODEL_NAME, 'create', records[start:start + COMPETITOR_CHUNK])
+    except Exception as e:
+        if previous_ids and os.path.exists(ids_file):
+            os.remove(ids_file)  # no created_ids: nothing may be deleted on this batch's account
+        try:
+            session.execute(MODEL_NAME, 'unlink', list(new_ids))
+        except Exception as e2:
+            raise UploadError(
+                f"Creating the competitor lines failed ({type(e).__name__}) and so did deleting the new "
+                f"suggestions again ({type(e2).__name__}). The previous suggestions were not touched; the "
+                f"table has old and new rows. The next full upload replaces every current suggestion."
+            ) from e
+        raise UploadError(
+            f"Creating the competitor lines failed ({type(e).__name__}). The new suggestions were "
+            f"deleted again; the previous suggestions were not touched."
+        ) from e
+    logger.info(f"Created {len(records)} competitor lines.")
+    return len(records)
 
 
 def _save_state(report_file: str, state_file: str, created: int):
@@ -471,6 +581,11 @@ def parse_args(argv=None):
                         help="Archive and delete the previous suggestions stored in --ids-file by a "
                              "full upload whose cleanup failed. Uploads nothing.")
     parser.add_argument('--input', default=REPORT_FILE, help=f"Prediction report (default: {REPORT_FILE}).")
+    parser.add_argument('--competitors-input', default=COMPETITORS_FILE,
+                        help=f"Competitor lines written next to the report (default: {COMPETITORS_FILE}). "
+                             "If the file does not exist, no lines are uploaded (a warning says so).")
+    parser.add_argument('--competitors-dry-run-output', default=COMPETITORS_DRY_RUN_FILE,
+                        help=f"CSV of the lines written by --dry-run (default: {COMPETITORS_DRY_RUN_FILE}).")
     parser.add_argument('--ids-file', default=PREVIOUS_IDS_FILE,
                         help="Where full mode stores the previous IDs until they are deleted "
                              f"(default: {PREVIOUS_IDS_FILE}, from PI_LOG_DIR or <repo>/../logs).")
@@ -514,18 +629,34 @@ def main(argv=None, session: 'OdooSession' = None) -> int:
         records, skipped = build_records(df_results)
         check_parse_quality(records, skipped)
         logger.info(f"{len(records)} records ready ({len(skipped)} rows skipped).")
+        competitors = None
+        if os.path.exists(args.competitors_input):
+            rows = kept_report_rows(df_results, skipped)
+            competitors = {'lines': pd.read_csv(args.competitors_input), 'rows': rows}
+            logger.info(f"Competitor lines loaded from '{args.competitors_input}': "
+                        f"{len(competitors['lines'])} rows.")
+        else:
+            logger.warning(f"'{args.competitors_input}' not found: the suggestions are uploaded without "
+                           "competitor lines (a report from before 2026-12-06?).")
 
         if args.dry_run:
             pd.DataFrame(records).to_csv(args.dry_run_output, index=False)
             logger.info(f"DRY RUN ({args.run_mode}): {len(records)} records written to "
                         f"'{args.dry_run_output}'. Odoo not contacted.")
+            if competitors is not None:
+                # Lines carry the report row instead of a suggestion ID (none exists yet).
+                lines = competitor_records(competitors['lines'], {row: row for row in competitors['rows']})
+                pd.DataFrame(lines).rename(columns={'suggestion_id': 'report_row'}).to_csv(
+                    args.competitors_dry_run_output, index=False)
+                logger.info(f"DRY RUN: {len(lines)} competitor lines written to "
+                            f"'{args.competitors_dry_run_output}'.")
             return 0
 
         logger.info(f"--- RUN MODE: {args.run_mode.upper()} ---")
         if session is None:
             session = _connect()
         upload(session, records, args.run_mode, args.ids_file,
-               report_file=args.input, state_file=args.state_file)
+               report_file=args.input, state_file=args.state_file, competitors=competitors)
         logger.info("Upload finished.")
         return 0
     except StateFileError:

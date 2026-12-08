@@ -9,8 +9,10 @@ What it leaves configured:
   It is never deleted. No thumbprint is sent: IAM trusts GitHub's certificate authority itself.
 - Role `price-intelligence-deploy` (tagged, 1-hour sessions) assumable only with a GitHub OIDC
   token whose `aud` is `sts.amazonaws.com` and whose `sub` is exactly
-  `repo:Wayakit-Biotechnology-in-Hygiene/wayakit-price-prediction:ref:refs/heads/main`
-  (`StringEquals`: no other branch, tag, pull request or environment).
+  `repo:Wayakit-Biotechnology-in-Hygiene@344936205/wayakit-price-prediction@1077140649:ref:refs/heads/main`
+  (`StringEquals`: no other branch, tag, pull request or environment). The `<name>@<id>` form is
+  GitHub's immutable subject, which this repo uses (`config.DEPLOY_OIDC_SUBJECT`); a trust on the
+  plain `repo:<org>/<repo>:...` form is refused by STS for every deploy.
 - One inline policy, `price-intelligence-deploy-access`, and nothing else (what
   `python -m infra.release deploy` needs, see its docstring):
   - `s3:PutObject` on `releases/*` of the PI bucket: the archives and their `.sha256`, the

@@ -24,7 +24,11 @@ PRODUCTS_TO_EXCLUDE = [
     'F12-Other consumables for FM',
     'P11-Other consumables for pets',
     'H13-Other products, consumables or kits for homes',
-    'C5-Other transportation products or items'
+    'C5-Other transportation products or items',
+    # Babies (Mafer, 2026-12-07): the kit is a kit (not priced from competitors) and the brush stays
+    # without a cost, so neither is predicted.
+    'B3-Baby kit',
+    'B2-Baby drinkware cleaning brush',
 ]
 
 DOMAIN = [
@@ -55,6 +59,7 @@ FIELDS_TO_GET = [
     'other_costs',
     'unit_cost_sar',
     'create_date',
+    'type',
 ]
 
 # Odoo field name -> CSV column name
@@ -79,7 +84,8 @@ COLUMN_MAPPING = {
     'labor_cost': 'Labor',
     'shipping_cost': 'Shipping',
     'other_costs': 'Other costs',
-    'unit_cost_sar': 'Unit_cost_SAR'
+    'unit_cost_sar': 'Unit_cost_SAR',
+    'type': 'Packaging_type',
 }
 
 FINAL_COLUMNS_ORDER = [
@@ -87,7 +93,7 @@ FINAL_COLUMNS_ORDER = [
     'Volume_Liters', 'Pack_quantity_Units', 'Type_of_product', 'Category',
     'Generic product type', 'SubIndustry', 'Industry', 'Bottle', 'Label',
     'Liquid', 'Microfibers', 'Plastic bag', 'Labor', 'Shipping',
-    'Other costs', 'Unit_cost_SAR'
+    'Other costs', 'Unit_cost_SAR', 'Packaging_type'
 ]
 
 
@@ -102,9 +108,13 @@ def fetch_products(session: OdooSession) -> list:
 def records_to_dataframe(records: list) -> pd.DataFrame:
     """Turns `product.master` records into the CSV layout. Pure: no I/O.
 
-    Many2one fields come from Odoo as `[id, 'name']`; only the name is kept.
+    Many2one fields come from Odoo as `[id, 'name']`; only the name is kept. `type` (since
+    2026-12-07, `Packaging_type`: 'new', 'refill' or 'not_applicable') is '' when empty in Odoo
+    (`False`), so 3_predicted_prices.py can tell a refill from its normal SKU.
     """
     df = pd.DataFrame(records)
+    if 'type' in df:
+        df['type'] = df['type'].apply(lambda x: x if isinstance(x, str) else '')
     df['type_of_product_id'] = df['type_of_product_id'].apply(lambda x: x[1] if isinstance(x, list) and len(x) > 1 else None)
     df['subindustry_id'] = df['subindustry_id'].apply(lambda x: x[1] if isinstance(x, list) else None)
     df['industry_id'] = df['industry_id'].apply(lambda x: x[1] if isinstance(x, list) else None)
