@@ -12,156 +12,73 @@
   },
   "changes": [
     {
-      "file": "ml_model/competitor_unit_processed.csv",
-      "type": "column_added",
-      "column": "comp_date",
-      "expected_cells": 1,
-      "reason": "Competitor identity columns kept through preprocessing so Odoo can list the competitor rows behind each suggestion (PR #31, ticket 'PI: mostrar productos de competencia usados en predicción').",
-      "date": "2026-12-07",
-      "approved_by": "Mafer"
-    },
-    {
-      "file": "ml_model/competitor_unit_processed.csv",
-      "type": "column_added",
-      "column": "comp_product",
-      "expected_cells": 1,
-      "reason": "Competitor identity columns kept through preprocessing so Odoo can list the competitor rows behind each suggestion (PR #31, ticket 'PI: mostrar productos de competencia usados en predicción').",
-      "date": "2026-12-07",
-      "approved_by": "Mafer"
-    },
-    {
-      "file": "ml_model/competitor_unit_processed.csv",
-      "type": "column_added",
-      "column": "comp_source",
-      "expected_cells": 1,
-      "reason": "Competitor identity columns kept through preprocessing so Odoo can list the competitor rows behind each suggestion (PR #31, ticket 'PI: mostrar productos de competencia usados en predicción').",
-      "date": "2026-12-07",
-      "approved_by": "Mafer"
-    },
-    {
-      "file": "ml_model/competitor_unit_processed.csv",
-      "type": "column_added",
-      "column": "comp_url",
-      "expected_cells": 1,
-      "reason": "Competitor identity columns kept through preprocessing so Odoo can list the competitor rows behind each suggestion (PR #31, ticket 'PI: mostrar productos de competencia usados en predicción').",
-      "date": "2026-12-07",
-      "approved_by": "Mafer"
-    },
-    {
-      "file": "ml_model/competitor_volumetric_processed.csv",
-      "type": "column_added",
-      "column": "comp_date",
-      "expected_cells": 1,
-      "reason": "Competitor identity columns kept through preprocessing so Odoo can list the competitor rows behind each suggestion (PR #31, ticket 'PI: mostrar productos de competencia usados en predicción').",
-      "date": "2026-12-07",
-      "approved_by": "Mafer"
-    },
-    {
-      "file": "ml_model/competitor_volumetric_processed.csv",
-      "type": "column_added",
-      "column": "comp_product",
-      "expected_cells": 1,
-      "reason": "Competitor identity columns kept through preprocessing so Odoo can list the competitor rows behind each suggestion (PR #31, ticket 'PI: mostrar productos de competencia usados en predicción').",
-      "date": "2026-12-07",
-      "approved_by": "Mafer"
-    },
-    {
-      "file": "ml_model/competitor_volumetric_processed.csv",
-      "type": "column_added",
-      "column": "comp_source",
-      "expected_cells": 1,
-      "reason": "Competitor identity columns kept through preprocessing so Odoo can list the competitor rows behind each suggestion (PR #31, ticket 'PI: mostrar productos de competencia usados en predicción').",
-      "date": "2026-12-07",
-      "approved_by": "Mafer"
-    },
-    {
-      "file": "ml_model/competitor_volumetric_processed.csv",
-      "type": "column_added",
-      "column": "comp_url",
-      "expected_cells": 1,
-      "reason": "Competitor identity columns kept through preprocessing so Odoo can list the competitor rows behind each suggestion (PR #31, ticket 'PI: mostrar productos de competencia usados en predicción').",
-      "date": "2026-12-07",
-      "approved_by": "Mafer"
-    },
-    {
       "file": "ml_model/wayakit_prediction_report.csv",
-      "type": "column_added",
+      "type": "value_changed",
       "column": "ceiling_quantile",
-      "expected_cells": 1,
-      "reason": "New report column with the market ceiling quantile per channel: B2B p60, B2C p75 (PR #30, Mafer 2026-12-06).",
-      "date": "2026-12-07",
-      "approved_by": "Mafer"
-    },
-    {
-      "file": "ml_model/wayakit_prediction_report.csv",
-      "type": "column_added",
-      "column": "is_refill",
-      "expected_cells": 1,
-      "reason": "New report column: the SKU is a refill (Odoo type refill or 'refill' in the name), PR #31 refill rule (Mafer 2026-12-07).",
-      "date": "2026-12-07",
-      "approved_by": "Mafer"
-    },
-    {
-      "file": "ml_model/wayakit_prediction_report.csv",
-      "type": "column_added",
-      "column": "refill_lowered",
-      "expected_cells": 1,
-      "reason": "New report column: the refill rule lowered the price to the normal SKU's price minus the packaging saving (PR #31, Mafer 2026-12-07).",
-      "date": "2026-12-07",
-      "approved_by": "Mafer"
-    },
-    {
-      "file": "ml_model/wayakit_prediction_report.csv",
-      "type": "value_changed",
-      "column": "clamped_to_market",
-      "expected_cells": 6,
-      "reason": "The p60 B2B ceiling and the refill rule change which prices end at the market band (PRs #30-#31).",
-      "date": "2026-12-07",
-      "approved_by": "Mafer"
-    },
-    {
-      "file": "ml_model/wayakit_prediction_report.csv",
-      "type": "value_changed",
-      "column": "family_raised",
-      "expected_cells": 2,
-      "reason": "Refills are their own family since the refill rule (PR #31), so the family rule raises different SKUs.",
-      "date": "2026-12-07",
+      "subindustry": "Facilities management",
+      "expected_cells": 83,
+      "reason": "Facilities management goes back to the p75 ceiling: 0.60 -> 0.75 on every row of the subindustry.",
+      "date": "2026-12-08",
       "approved_by": "Mafer"
     },
     {
       "file": "ml_model/wayakit_prediction_report.csv",
       "type": "value_changed",
       "column": "market_p75_found",
-      "expected_cells": 57,
-      "reason": "market_p75_found now holds the channel's ceiling: the p60 for B2B SKUs (PR #30, Mafer 2026-12-06).",
-      "date": "2026-12-07",
+      "subindustry": "Facilities management",
+      "expected_cells": 35,
+      "reason": "Facilities management goes back to the p75 ceiling: the band ceiling of its SKUs with a market band rises.",
+      "date": "2026-12-08",
       "approved_by": "Mafer"
     },
     {
       "file": "ml_model/wayakit_prediction_report.csv",
       "type": "value_changed",
       "column": "porcentaje_de_ganancia",
-      "expected_cells": 219,
-      "reason": "Markup recomputed from the 219 changed prices of the release (PRs #30-#32).",
-      "date": "2026-12-07",
+      "subindustry": "Facilities management",
+      "expected_cells": 16,
+      "reason": "Facilities management goes back to the p75 ceiling: the margin follows the 16 prices that rise.",
+      "date": "2026-12-08",
       "approved_by": "Mafer"
     },
     {
       "file": "ml_model/wayakit_prediction_report.csv",
       "type": "value_changed",
       "column": "predicted_price",
-      "expected_cells": 219,
-      "reason": "Release server-improvement -> main (PRs #30-#32), approved by Mafer 2026-12-07 after the frozen-data summary: 39 prices up 6-10 % by the margin floor cost/0.70 (was cost x 1.30), 162 refills down up to 27 % by the refill rule, 18 B2B prices down up to 43 % by the p60 ceiling.",
-      "date": "2026-12-07",
+      "subindustry": "Facilities management",
+      "expected_cells": 16,
+      "reason": "Facilities management goes back to the p75 ceiling: 16 prices rise 2-76 % (median +22 %) on the frozen data.",
+      "date": "2026-12-08",
       "approved_by": "Mafer"
     },
     {
       "file": "ml_model/wayakit_prediction_report.csv",
       "type": "value_changed",
       "column": "predicted_price_per_unit",
-      "expected_cells": 195,
-      "reason": "Follows predicted_price (final price / size) for the 195 sized SKUs among the 219 price changes of the release (PRs #30-#32).",
-      "date": "2026-12-07",
+      "subindustry": "Facilities management",
+      "expected_cells": 16,
+      "reason": "Facilities management goes back to the p75 ceiling: the price per unit of the 16 prices that rise.",
+      "date": "2026-12-08",
+      "approved_by": "Mafer"
+    },
+    {
+      "file": "ml_model/wayakit_prediction_report.csv",
+      "type": "value_changed",
+      "column": "clamped_to_market",
+      "subindustry": "Facilities management",
+      "expected_cells": 5,
+      "reason": "Facilities management goes back to the p75 ceiling: 5 model prices now fall under the higher ceiling.",
+      "date": "2026-12-08",
+      "approved_by": "Mafer"
+    },
+    {
+      "file": "ml_model/wayakit_prediction_report.csv",
+      "type": "value_changed",
+      "column": "family_raised",
+      "subindustry": "Facilities management",
+      "expected_cells": 1,
+      "reason": "Facilities management goes back to the p75 ceiling: one SKU no longer needs the family rule.",
+      "date": "2026-12-08",
       "approved_by": "Mafer"
     }
   ]

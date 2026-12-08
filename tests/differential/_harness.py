@@ -3,8 +3,9 @@
 Runs the same stages (1a → 1b full → 2 → 3) with the same frozen F1 data on two
 versions of the code and compares the outputs:
 
-- base: the ref `PI_BASE_REF` (default `origin/server-improvement`, what runs in
-  production), extracted with `git archive`;
+- base: the ref `PI_BASE_REF` (default `origin/server-improvement`, the branch PRs target;
+  a release PR `server-improvement` → `main` uses `PI_BASE_REF=origin/main`), extracted with
+  `git archive`;
 - new: the current working tree (HEAD + uncommitted changes).
 
 What it compares:
