@@ -168,12 +168,13 @@ def test_clamp_to_market_range(report):
 
 def test_family_rule_orders_total_prices(report):
     """2026-11-26 (D4): among SKUs not held from the upload, none costs less in total than a strictly
-    smaller SKU of the same subindustry, type and kind; a raised SKU costs exactly the dearest one."""
+    smaller SKU of the same subindustry, type, kind and refill flag (2026-12-07: refills and normal SKUs
+    are separate families); a raised SKU costs exactly the dearest one."""
     assert report["family_raised"].dtype == bool
     sized = report[report["has_size"] & (report["hold_reason"].fillna("") == "")].copy()
     sized["size"] = sized["volume"].str.split(" ").str[0].astype(float)
     sized["kind"] = sized["volume"].str.split(" ").str[1]
-    for _, family in sized.groupby(["subindustry", "product_type", "kind"]):
+    for _, family in sized.groupby(["subindustry", "product_type", "kind", "is_refill"]):
         for _, row in family.iterrows():
             smaller = family.loc[family["size"] < row["size"], "predicted_price"]
             if len(smaller):
@@ -235,7 +236,12 @@ def test_models_saved_and_loadable(run):
         assert len(stats) > 0 and not math.isnan(float(stats["market_min"].min()))
     for name in ("vol_market_rows.joblib", "unit_market_rows.joblib"):
         rows = joblib.load(model_dir / name)
-        assert rows.columns.tolist() == ["type_of_product", "price_per_unit", "size", "is_reference"]
+        # 2026-12-06: after the band's four columns come the identity columns Odoo lists as the
+        # competitors behind each suggestion (product, brand, source, URL, date...); never used by the band.
+        columns = rows.columns.tolist()
+        assert columns[:4] == ["type_of_product", "price_per_unit", "size", "is_reference"], columns
+        assert set(columns[4:]) <= {"product", "company", "source", "url", "date", "price_sar", "origin",
+                                    "source_channel"}, columns
         # F1 predates F7b: no Odoo retail channel and no scraper origin, so no Saudi reference rows.
         assert rows["is_reference"].dtype == bool and not rows["is_reference"].any()
         assert len(rows) > 0 and (rows["price_per_unit"] > 0).all() and (rows["size"] > 0).all()
