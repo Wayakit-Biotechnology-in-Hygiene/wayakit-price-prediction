@@ -53,6 +53,16 @@ SIZE_ADJUST_MAX_RATIO = 4.0
 # Audit 2026-11-26 (Mafer): these subindustries' model-only prices (low_confidence) are held, not
 # uploaded: Aviation has no market reference at all, and its model prices reached 5-20x cost.
 HOLD_LOW_CONFIDENCE_SUBINDUSTRIES = ('Aviation',)
+# New B2C subindustries without Wayakit sales (Mafer, 2026-12-08): the model, trained mostly on our
+# quotes, prices them at the market's cheapest row, so with 3 or more market rows their price per unit
+# is at least the band median (still at most the ceiling; never for a size above the market).
+MEDIAN_TARGET_SUBINDUSTRIES = ('Babies', 'Sports')
+# ...except these, where Mafer judged the median too expensive (2026-12-08): a type, or (type, liters).
+MEDIAN_TARGET_EXCLUDED = (
+    'SP2-Shoe and gear odor eliminator spray',
+    'SP4-Yoga mat disinfectant spray',
+    ('B1-Baby surface disinfectant spray', 0.7),
+)
 # Subindustries sold B2C: same list as 2_train_models.py and scraper/main.py (Babies since 2026-12-06,
 # Sports since 2026-12-07).
 B2C_SUBINDUSTRIES = ['Home', 'Automotive', 'Pets', 'Babies', 'Sports']
@@ -442,6 +452,8 @@ def generate_predictions(df_wayakit, model_vol, model_unit, vol_cols, unit_cols,
         item['outside'] = below or above
         # Volume: a size above the market is cheaper per liter, so no minimum. Pieces: always.
         item['lower'] = lower = 0.0 if above and item['kind'] == 'volume' else band['low']
+        if lower > 0 and band['count'] >= MIN_COMPETITORS_FOR_CLAMP and targets_the_median(row, item['size']):
+            item['lower'] = lower = max(lower, band['median'])
         if band['count'] >= MIN_COMPETITORS_FOR_CLAMP and item['pu'] > 0:
             clamped = min(max(item['pu'], lower), band['p75'])
             item['clamped'] = clamped != item['pu']
@@ -606,6 +618,20 @@ def refill_rule(items, finals, eligible=None):
         if price < finals[index]:
             finals[index], lowered[index] = price, True
     return lowered
+
+
+def targets_the_median(row, size):
+    """True when the SKU's price per unit is lifted to at least its band median: a subindustry in
+    MEDIAN_TARGET_SUBINDUSTRIES and neither its type nor its (type, size) in MEDIAN_TARGET_EXCLUDED."""
+    if _text(row.get('subindustry')) not in MEDIAN_TARGET_SUBINDUSTRIES:
+        return False
+    product_type = _text(row.get('type_of_product'))
+    for excluded in MEDIAN_TARGET_EXCLUDED:
+        if excluded == product_type:
+            return False
+        if isinstance(excluded, tuple) and excluded[0] == product_type and abs(excluded[1] - size) < 1e-9:
+            return False
+    return True
 
 
 def _cost(row):
