@@ -52,7 +52,7 @@ HAIKU_APP = APP_PREFIX + "ijkl5678mnop"
 HAIKU_MODELS = [f"arn:aws:bedrock:{r}::foundation-model/anthropic.claude-haiku-4-5-20251001-v1:0"
                 for r in ("eu-central-1", "eu-north-1", "eu-west-1", "eu-west-3")]
 OIDC_ARN = f"arn:aws:iam::{ACCOUNT}:oidc-provider/token.actions.githubusercontent.com"
-MAIN_SUBJECT = "repo:Wayakit-Biotechnology-in-Hygiene/wayakit-price-prediction:ref:refs/heads/main"
+MAIN_SUBJECT = "repo:Wayakit-Biotechnology-in-Hygiene@344936205/wayakit-price-prediction@1077140649:ref:refs/heads/main"
 OLD_ROLES = ("Wayakit-EC2-Secrets-Role", "Wayakit-EventBridge-Role")
 OLD_ROLE_ARN = f"arn:aws:iam::{ACCOUNT}:role/Wayakit-EC2-Secrets-Role"
 OLD_PROFILE_ARN = f"arn:aws:iam::{ACCOUNT}:instance-profile/Wayakit-EC2-Secrets-Role"

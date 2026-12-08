@@ -25,6 +25,9 @@ Since 2026-12-06 the competitor reader also asks for `name`, `source` and `link`
 `Product name`, `Source` and `Link` columns (`_without_columns`, `_without_fields`).
 Since 2026-12-07 the product reader also asks for `type` (written as `Packaging_type`, for the refill
 rule) and skips the baby kit and the baby drinkware brush (`_without_baby_exclusions`).
+Each of those normalizations only runs when the base lacks that change, so the test also passes when
+the base already includes it (the default base `server-improvement` after the 2026-12-07 merges, or
+`main` after the release).
 Modules shared by both versions (`pi_odoo`, `log_config`, ...) come from the working tree.
 
 If the base ref does not exist locally the test FAILS (`git fetch origin`), as the ML differential.
@@ -168,6 +171,24 @@ def _base_filters_by_company(calls: list) -> bool:
     return any(c[0] == "res.company" for c in calls)
 
 
+# A base that already includes a change (e.g. the release base `main` after it receives it, or the
+# default base `server-improvement` once the change is merged there) must compare as-is: each
+# normalizer below only runs when the base lacks that change.
+def _base_asks_fields(calls: list, fields: tuple, model_name: str) -> bool:
+    return any(m == model_name and all(f in kw.get("fields", []) for f in fields) for m, _, _, kw in calls)
+
+
+def _base_has_date_cutoff(calls: list) -> bool:
+    cutoff = ["|", ["date", "=", False], ["date", ">=", "2024-01-01"]]
+    return any(m == "competitor.product" and args and args[0][-3:] == cutoff for m, _, args, _ in calls)
+
+
+def _base_excludes_babies(calls: list) -> bool:
+    return any(m == "product.master" and args and any(
+        isinstance(c, list) and c[:2] == ["type_of_product_id.name", "not in"]
+        and all(n in c[2] for n in BABY_EXCLUSIONS) for c in args[0]) for m, _, args, _ in calls)
+
+
 class FakeCommon:
     def version(self):
         return {"server_version": "17.0"}
@@ -248,9 +269,18 @@ def _run_new(rel: str, records: list, out: Path, **kwargs) -> list:
     return models.calls
 
 
-def _without_last_column(data: bytes, column: str) -> bytes:
-    """Drops a trailing CSV column added on purpose. Only for columns whose values never contain
-    a comma, a quote or a newline (the F7b `Source channel` codes; the strategies generate none)."""
+def _header(data: bytes) -> list:
+    import csv
+    import io
+    return next(csv.reader(io.StringIO(data.decode("utf-8-sig"), newline="")), [])
+
+
+def _without_last_column(data: bytes, column: str, before: tuple = ()) -> bytes:
+    """Drops a trailing CSV column added on purpose (or, when the `before` columns follow it, drops
+    it by name). The trailing case is only for columns whose values never contain a comma, a quote
+    or a newline (the F7b `Source channel` codes; the strategies generate none)."""
+    if before and _header(data)[-len(before):] == list(before):
+        return _without_columns(data, (column,))
     lines = data.decode("utf-8-sig").split("\n")
     assert lines[0].rstrip("\r").endswith("," + column), lines[0]
     out = [line if not line.strip() else line.rsplit(",", 1)[0] + ("\r" if line.endswith("\r") else "")
@@ -283,12 +313,13 @@ def _compare(rel: str, out_rel: str, records: list, added_last_column: str | Non
         new_calls = _run_new(rel, records, new_out, **new_kwargs)
         base_bytes = base_out.read_bytes()
         new_bytes = new_out.read_bytes()
-        if added_last_column and not base_bytes.decode("utf-8-sig").split("\n")[0].rstrip("\r").endswith(
-                "," + added_last_column):
-            new_bytes = _without_last_column(new_bytes, added_last_column)
+        base_header = _header(base_bytes)
+        if added_last_column and added_last_column not in base_header:
+            new_bytes = _without_last_column(new_bytes, added_last_column, before=added_columns)
+        missing = tuple(c for c in added_columns if c not in base_header)
         if added_columns:
             # Compare both sides through the same parse and writer: the base file keeps its own bytes.
-            new_bytes = _without_columns(new_bytes, added_columns)
+            new_bytes = _without_columns(new_bytes, missing)
             base_bytes = _without_columns(base_bytes, ())
         assert new_bytes == base_bytes, (
             f"{rel}: CSV differs from base for the same records\n--- base ---\n"
@@ -343,7 +374,10 @@ def test_products_csv_is_identical_to_base(records):
     base_calls, new_calls = _compare("ml_model/odoo_api_products.py", "ml_model/wayakit_products.csv", records,
                                      added_columns=("Packaging_type",))
     # 2026-12-07: `type` for the refill rule; the baby kit and brush are not predicted.
-    new_calls = _without_baby_exclusions(_without_fields(new_calls, ("type",), "product.master"))
+    if not _base_asks_fields(base_calls, ("type",), "product.master"):
+        new_calls = _without_fields(new_calls, ("type",), "product.master")
+    if not _base_excludes_babies(base_calls):
+        new_calls = _without_baby_exclusions(new_calls)
     assert new_calls == base_calls, "the product.master query changed"
 
 
@@ -361,9 +395,11 @@ def test_competitor_products_csv_is_identical_to_base(records):
     if not _base_filters_by_company(base_calls):  # base before 2026-11-29: unfiltered
         new_calls = _without_company_filter(new_calls, ["company_id", "in", [KSA_COMPANY_ID, False]])
     # 2026-12-06: the per-SKU competitor lines need each row's name, source and link.
-    new_calls = _without_fields(new_calls, ("name", "source", "link"))
+    if not _base_asks_fields(base_calls, ("name", "source", "link"), "competitor.product"):
+        new_calls = _without_fields(new_calls, ("name", "source", "link"))
     # 2026-12-06: competitor prices dated before 2024 are not read (the fake Odoo ignores the domain).
-    new_calls = _without_date_cutoff(new_calls)
+    if not _base_has_date_cutoff(base_calls):
+        new_calls = _without_date_cutoff(new_calls)
     assert new_calls == base_calls, "the competitor.product query changed"
 
 
@@ -376,6 +412,9 @@ def test_sales_csv_is_identical_to_base_and_only_the_window_changes(records):
                                      records, added_last_column="Order_date", today=date(2026, 11, 17))
     if not any(c[0] == "sale.order" for c in base_calls):  # base before 2026-12-06: no order dates
         new_calls = _without_order_dates(new_calls)
+    else:  # both read the orders' dates the same way; compare that call and set it aside
+        assert new_calls[-1] == base_calls[-1], (new_calls[-1], base_calls[-1])
+        base_calls, new_calls = base_calls[:-1], new_calls[:-1]
     if not _base_filters_by_company(base_calls):  # base before 2026-11-29: unfiltered
         new_calls = _without_company_filter(new_calls, ["company_id", "=", KSA_COMPANY_ID])
     else:
