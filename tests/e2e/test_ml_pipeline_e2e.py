@@ -25,6 +25,9 @@ PRICE_COLUMNS = ["cost_per_unit", "predicted_price", "predicted_price_per_unit",
                  "porcentaje_de_ganancia", "market_min_found", "market_max_found", "model_confidence",
                  "market_median_found", "market_p75_found"]
 FLOOR_FACTOR = 1 / (1 - 0.30)  # cost / 0.70: `MIN_MARGIN` in `3_predicted_prices.py`
+# Since 2026-12-08 the floor protects the expected cost, Odoo's cost x 1.05 (`COST_INCREASE`); the report's
+# cost_per_unit stays Odoo's cost, so the floor seen from the report is cost x 1.05 / 0.70.
+PRICE_FLOOR_FACTOR = 1.05 * FLOOR_FACTOR
 MIN_COMPETITORS_FOR_CLAMP = 3  # `MIN_COMPETITORS_FOR_CLAMP` in `3_predicted_prices.py`
 # The report rounds to 2 decimals and goes through CSV; 0.01 covers rounding on both sides.
 ROUND_TOL = 0.01
@@ -106,11 +109,11 @@ def test_report_has_no_nan_prices(report):
 
 
 def test_final_price_respects_the_margin_floor(report):
-    # Since F7a the floor is rounded up to the cent: the price is never below cost / 0.70.
-    floor = report["cost_per_unit"] * FLOOR_FACTOR
+    # Since F7a the floor is rounded up to the cent: the price is never below cost x 1.05 / 0.70.
+    floor = report["cost_per_unit"] * PRICE_FLOOR_FACTOR
     bad = report["predicted_price"] < floor - 1e-9 * np.maximum(1.0, floor)
     assert not bad.any(), _fail_rows(report, bad, ["Product_ID", "cost_per_unit", "predicted_price"],
-                                     f"final price < cost × {FLOOR_FACTOR}")
+                                     f"final price < cost × {PRICE_FLOOR_FACTOR}")
 
 
 def test_price_per_unit_times_size_is_the_suggested_price(report, to_predict):
@@ -154,7 +157,7 @@ def test_clamp_to_market_range(report):
             <= 4 * report.loc[adjusted, "market_max_found"] + ROUND_TOL).all()
     clamped_rows = ~few & (report["model_price_per_unit"] > 0)
     assert clamped_rows.any(), "no product went through the clamp; the check would prove nothing"
-    floor = report["cost_per_unit"] * FLOOR_FACTOR
+    floor = report["cost_per_unit"] * PRICE_FLOOR_FACTOR
     upper = np.maximum(report["market_p75_found"], floor)
     below = (clamped_rows & ~report["volume_outside_market"]
              & (report["predicted_price"] < report["market_min_found"] - ROUND_TOL))
@@ -217,7 +220,7 @@ def test_products_without_a_size_get_only_the_floor(report):
     assert no_size.any(), "the F1 data has 26 products without a size; the check would prove nothing"
     rows = report[no_size]
     assert (rows["volume"] == "0 units").all() and (rows["competitors_count"] == 0).all()
-    floor = rows["cost_per_unit"] * FLOOR_FACTOR
+    floor = rows["cost_per_unit"] * PRICE_FLOOR_FACTOR
     assert ((rows["predicted_price"] - floor).abs() <= 0.01 + 1e-9).all()
 
 

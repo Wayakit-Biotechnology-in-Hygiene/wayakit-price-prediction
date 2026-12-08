@@ -149,9 +149,12 @@ def collapse_identical_variants(df_comp, size_col, label):
     Identical variants (five scents of one floor cleaner at the same size and price, the same
     product listed twice) are ONE competitor product: counted five times they passed the 3-row
     band threshold alone and overweighted the forest. Runs before the p10-p90 trimming, so for
-    training and for the market rows. The company is compared trimmed and case-insensitive; rows
-    with no known brand (UNKNOWN_BRANDS) are never collapsed; a multipack and a single bottle never
-    collapse together; the size and the price to 1e-6 and to the cent. Of a group,
+    training and for the market rows. The company is compared trimmed and case-insensitive; a row
+    with no known brand (UNKNOWN_BRANDS) takes its store (`comp_source`) as its company, so one
+    store's brand-less scents at one size and price count once (Mafer, 2026-12-08, audit D5:
+    OfficeSupply's six FRESH 150 mL scents were six rows); a brand-less row with no store (an Odoo
+    manual price) is never collapsed. A multipack and a single bottle never collapse together; the
+    size and the price to 1e-6 and to the cent. Of a group,
     a Saudi reference row (`is_saudi_reference`) is kept if there is one, else the first row; the
     input order is kept.
     """
@@ -159,6 +162,12 @@ def collapse_identical_variants(df_comp, size_col, label):
         return df_comp.copy()
     company = (df_comp['company'].astype('string').str.strip().str.lower().fillna('')
                if 'company' in df_comp else pd.Series('', index=df_comp.index))
+    store = (df_comp['comp_source'].astype('string').str.strip().str.lower().fillna('')
+             if 'comp_source' in df_comp else pd.Series('', index=df_comp.index))
+    unknown = company.isin(UNKNOWN_BRANDS)
+    # Brand-less: the store stands in for the brand (D5); with no store either, never collapsed.
+    company = company.where(~unknown, 'store:' + store)
+    uncollapsible = unknown & store.isin(UNKNOWN_BRANDS)
     multipack = (df_comp['is_multipack'].astype('boolean').fillna(False).astype(bool)
                  if 'is_multipack' in df_comp else pd.Series(False, index=df_comp.index))
     key = pd.DataFrame({
@@ -171,8 +180,8 @@ def collapse_identical_variants(df_comp, size_col, label):
     # Reference rows first, so the one kept of a group is a reference row when the group has one.
     order = (~is_saudi_reference(df_comp)).sort_values(kind='stable').index
     duplicated = key.loc[order].duplicated(keep='first').reindex(df_comp.index)
-    # Without a known brand, the same size and price is not evidence of the same product.
-    duplicated &= ~company.isin(UNKNOWN_BRANDS)
+    # Without a known brand or a store, the same size and price is not evidence of the same product.
+    duplicated &= ~uncollapsible
     logger.info(f"Collapsed {int(duplicated.sum())} identical competitor variants ({label}): "
                 f"{len(df_comp)} -> {int((~duplicated).sum())} rows.")
     return df_comp[~duplicated].copy()
