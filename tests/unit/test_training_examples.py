@@ -193,16 +193,34 @@ def test_variants_differing_in_type_company_size_or_price_are_kept():
 def test_company_is_compared_trimmed_and_case_insensitive_and_prices_to_the_cent():
     df = _variants(company=["GoGreen", " gogreen ", "GOGREEN", None, None], price_sar=[45.0, 45.001, 45.0, 45.0, 45.0])
     output = training.collapse_identical_variants(df, "volume_liters", "volumetric")
-    assert output.index.tolist() == [0, 3, 4]  # brand-less rows are never collapsed
+    assert output.index.tolist() == [0, 3, 4]  # brand-less rows without a store are never collapsed
 
 
 @pytest.mark.parametrize("placeholder", ["Brand not found", "Company not found", "generic", "", " Unknown ",
                                          "N/A", "na", "NONE", "nan", None, np.nan])
 def test_rows_without_a_known_brand_are_never_collapsed(placeholder):
-    """Without a brand, the same size and price is not evidence of the same product."""
+    """Without a brand or a store, the same size and price is not evidence of the same product."""
     df = _variants(company=[placeholder] * 3, price_sar=[45.0, 45.0, 45.0])
     output = training.collapse_identical_variants(df, "volume_liters", "volumetric")
     assert output.index.tolist() == [0, 1, 2]
+
+
+@pytest.mark.parametrize("placeholder", ["Brand not found", None, ""])
+def test_brand_less_scents_of_one_store_collapse_and_other_stores_stay(placeholder):
+    """Audit D5 (Mafer, 2026-12-08): OfficeSupply's six FRESH 150 mL scents, no brand, one price,
+    were six market rows. One store's brand-less rows at one size and price count once; another
+    store's, a row with no store (an Odoo manual price) and another price stay."""
+    df = _variants(company=[placeholder] * 6, price_sar=[45.0, 45.0, 45.0, 45.0, 45.0, 46.0],
+                   comp_source=["officesupply", " OfficeSupply ", "gogreen", None, None, "officesupply"],
+                   product=["Sakura", "Mango", "Ozone", "manual 1", "manual 2", "Elite"])
+    output = training.collapse_identical_variants(df, "volume_liters", "volumetric")
+    assert output["product"].tolist() == ["Sakura", "Ozone", "manual 1", "manual 2", "Elite"]
+
+
+def test_a_brand_less_row_and_a_branded_row_of_the_same_store_do_not_collapse():
+    df = _variants(company=["Brand not found", "GoGreen"], comp_source=["gogreen", "gogreen"])
+    output = training.collapse_identical_variants(df, "volume_liters", "volumetric")
+    assert output.index.tolist() == [0, 1]
 
 
 def test_a_known_brand_that_contains_a_placeholder_word_still_collapses():

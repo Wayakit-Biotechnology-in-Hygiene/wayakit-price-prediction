@@ -19,6 +19,11 @@ logger = get_logger()
 # to cost-plus). Until 2026-12-06 the floor was cost x 1.30 (a 30 % markup, 23 % margin), so every price
 # between the two was rejected by Odoo (docs/decisions.md, 2026-12-06).
 MIN_MARGIN = 0.30
+# Expected cost increase (Mafer and Luisa, 2026-12-08: 5 % in every subindustry, from the "KSA cost
+# increase by category" sheet): the margin floor is computed on cost x (1 + COST_INCREASE), so a price
+# keeps its 30 % margin once the cost rises. Only the floor uses it: the report's `cost_per_unit`,
+# its margin and the holds keep Odoo's cost (`floor_cost`).
+COST_INCREASE = 0.05
 MIN_COMPETITORS_FOR_CLAMP = 3  # with 1-2 rows the range collapses to a point and forces absurd prices
 SIZE_MATCH_RATIO = 2.0         # "similar size": from size / 2 to size x 2
 MIN_SIZE_MATCHES = 3           # fewer similar-size rows -> the band uses every row of the type
@@ -286,6 +291,14 @@ def competitor_lines(report_row, product_id, kind, rows, size, band, limit=None)
     return lines
 
 
+def floor_cost(cost):
+    """The cost the margin floor protects: Odoo's cost x (1 + COST_INCREASE); 0 or less stays as is.
+
+    Rounded to 6 decimals so float noise (7 x 1.05 = 7.3500000000000005) does not add a cent.
+    """
+    return round(cost * (1.0 + COST_INCREASE), 6) if cost > 0 else cost
+
+
 def apply_margin_floor(price, cost):
     """max(price, cost / (1 - MIN_MARGIN)) rounded to the cent, never below the floor (rounded up).
 
@@ -469,7 +482,7 @@ def generate_predictions(df_wayakit, model_vol, model_unit, vol_cols, unit_cols,
             item['pu'] = min(sibling_prices)
             item['capped'] = True
 
-    finals = [apply_margin_floor(item['pu'] * item['size'], item['row']['Unit_cost_SAR']) for item in items]
+    finals = [apply_margin_floor(item['pu'] * item['size'], floor_cost(item['row']['Unit_cost_SAR'])) for item in items]
     lows = [_market_columns(item)['competitors_count'] < MIN_COMPETITORS_FOR_CLAMP for item in items]
     holds = [hold_reason(item['row'], item['kind'] is not None, low) for item, low in zip(items, lows)]
     eligible = [not reason for reason in holds]
@@ -589,7 +602,7 @@ def refill_rule(items, finals, eligible=None):
         target = min(min(targets), round(min(finals[other] for other in siblings) - 0.01, 2))
         # Odoo rejects a suggestion under its uploaded market minimum (`_get_ai_suggestion`), and a
         # rejected 0.7 L can switch its whole family to cost-plus: never go under it.
-        price = max(apply_margin_floor(target, cost), _market_columns(item)['market_min_found'])
+        price = max(apply_margin_floor(target, floor_cost(cost)), _market_columns(item)['market_min_found'])
         if price < finals[index]:
             finals[index], lowered[index] = price, True
     return lowered
