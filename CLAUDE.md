@@ -41,7 +41,7 @@ Not maintained here. Phases, findings and open questions: [docs/plan.md](docs/pl
 
 - The uploaded `suggested_price` is the **Spark (Tier 1, top) price** in `product.master` (`_compute_pricing_list`); Flow, Cycle, Stream and Source are derived by margin drops from Spark's margin, floored at a 30 % margin.
 - **The 0.7 L SKU is the gatekeeper** of its family (same `generic_product_type` and subindustry): if its suggestion is missing, outside `[market_min_found, market_max_found]` or has `1 - cost / price < 0.30`, the whole family falls back to cost-plus (`base_margin_07` + `variance_*` of the type). 8.4 L = the 0.7 L price × 12; 4 L and 20 L use their own suggestion when it passes the same checks, else margin-variance rules.
-- So any pipeline change that moves prices outside the uploaded market min/max, or under a 30 % margin, silently turns the AI pricing off for that family in Odoo. Known open mismatch: the pipeline lets sizes above the market range go below `market_min_found` (`volume_outside_market`), which Odoo rejects as too cheap.
+- So any pipeline change that moves prices outside the uploaded market min/max, or under a 30 % margin, silently turns the AI pricing off for that family in Odoo. Odoo checks the minimum and the maximum only when they are above 0. Since 2026-12-08 the upload sends `market_min_found` 0 for a size above every competitor size (`volume_outside_market`), which the pipeline prices under the market's cheapest price per liter on purpose; the report keeps the real minimum. Thin markets (1-2 rows) still send their real min/max, so Odoo rejects a price outside them (Mafer: that rule stays).
 
 ## Known pitfalls
 
