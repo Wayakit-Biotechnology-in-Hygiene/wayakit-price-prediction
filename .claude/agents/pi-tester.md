@@ -30,7 +30,7 @@ Mark each test with its marker from `pytest.ini` (`unit`, `property`, `e2e`, `di
 1. **Unit** (`tests/unit/`): concrete cases and edge cases that already broke something (see "Known pitfalls" in `CLAUDE.md`): subindustry capitalization, `fl oz`, multipacks, price 0, 5 mL or less, `kg`, CSV columns against `CSV_COLUMNS`. Never validate a per-unit rule with quantity 1 or a discount rule with discount 0.
 2. **Property** (`tests/property/`, Hypothesis): hundreds of inputs per test with the `pi` profile (more with `HYPOTHESIS_PROFILE=exploration`) against rules that must always hold. Ask `pi-dev` for the contract of each pure function. Kinds of property:
    - **round trip**: converting and converting back gives the same value (mL ↔ L, fl oz ↔ mL within tolerance);
-   - **invariants**: suggested price ≥ `cost × 1.30`; price per liter > 0 if price and volume > 0; after the p10–p90 trim no value is outside the range; the output CSV always has the schema columns;
+   - **invariants**: suggested price ≥ `cost / 0.70` and passes Odoo's test `1 - cost / price >= 0.30` (the 30 % margin floor, `apply_margin_floor`, since PR #30; before, `cost × 1.30`); price per liter > 0 if price and volume > 0; after the p10–p90 trim no value is outside the range; the output CSV always has the schema columns;
    - **idempotence**: applying the cleanup or the trim twice gives the same as once;
    - **equivalence**: the new function gives the same as the old one (or as an obvious reference implementation) across the whole domain.
    When Hypothesis finds a case, pin it with `@example(...)`. If a function is slow but deterministic, use `@settings(deadline=None)` with a comment saying why.

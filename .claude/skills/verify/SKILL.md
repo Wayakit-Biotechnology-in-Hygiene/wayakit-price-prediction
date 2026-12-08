@@ -34,7 +34,7 @@ PY="${PI_PYTHON:-$(conda info --base)/envs/wayakit-price-prediction/bin/python}"
 ```bash
 scripts/verify.sh quick      # pytest -m "unit or property" -q   (seconds; before every commit)
 scripts/verify.sh full       # quick + pytest -m "(e2e or differential) and not unit"   (minutes; if ml_model/, scraper/ or run_pipeline.sh changes; FAILS if E2E or differential tests are skipped)
-PI_BASE_REF=origin/main scripts/verify.sh full   # another base version (default origin/server-improvement)
+PI_BASE_REF=origin/main scripts/verify.sh full   # release PR server-improvement → main (default base origin/server-improvement, the PRs' target)
 ```
 
 | Marker | What it tests | Folder |
@@ -90,7 +90,7 @@ Watch out:
 | Preprocessing `1a` | `competitors_complete.csv`, `competitor_products_from_odoo.csv` | `competitor_volumetric_processed.csv`, `competitor_unit_processed.csv` | Price per liter or per piece finite and > 0; p10–p90 trim |
 | Preprocessing `1b` | the two above + `wayakit_products.csv` | `wayakit_products_to_predict_odoo.csv` | Only predictable products (type with competition) |
 | Training `2` | quotes + processed files | `trained_models/*.joblib` | Two models (volumetric and units) and market statistics |
-| Prediction `3` | models + `wayakit_products_to_predict_odoo.csv` | `wayakit_prediction_report.csv` | **One row per row of `wayakit_products_to_predict_odoo.csv`** (738 with the frozen data; `Product_ID` can repeat: there are duplicate SKUs in Odoo); `predicted_price` without NaN; `predicted_price ≥ round(cost_per_unit × 1.30, 2)` (the price is rounded to 2 decimals); with ≥ 3 competitors, clipped to the market range unless the floor wins |
+| Prediction `3` | models + `wayakit_products_to_predict_odoo.csv` | `wayakit_prediction_report.csv` | **One row per row of `wayakit_products_to_predict_odoo.csv`** (738 with the frozen data; `Product_ID` can repeat: there are duplicate SKUs in Odoo); `predicted_price` without NaN; `predicted_price ≥ cost_per_unit / 0.70` (the 30 % margin floor, rounded up to the cent by `apply_margin_floor`; `cost × 1.30` until PR #30); with ≥ 3 competitors, clipped to the market range unless the floor wins |
 | Upload | report | `product.price.suggestion` in Odoo | **Never when verifying.** Only with Mafer's OK and the KSA company confirmed |
 
 ## Which checks to run: `docs/reliability-checklist.md`

@@ -10,7 +10,8 @@
 #   PI_PYTHON    interpreter to use. If unset, the conda env "wayakit-price-prediction" is searched for;
 #                if not found, exits with 2 (never falls back to another python silently).
 #   PI_BASE_REF  base version for the differential tests. Defaults to origin/server-improvement
-#                (what runs in production).
+#                (the branch PRs target). A release PR server-improvement -> main uses
+#                PI_BASE_REF=origin/main (production runs main since the first F4 deploy, 2026-12-01).
 #
 # Exit codes: 0 OK; 1 a test failed, none were collected or, in "full", an E2E or differential test
 # was skipped; 2 usage or environment error (no interpreter, no base version).
