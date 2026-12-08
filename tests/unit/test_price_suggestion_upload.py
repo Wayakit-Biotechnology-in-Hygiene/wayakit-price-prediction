@@ -339,6 +339,25 @@ def test_record_fields_and_types():
     assert type(rec["competitors_count"]) is int
 
 
+@pytest.mark.parametrize("flag, sent_min", [
+    (True, 0.0), ("True", 0.0), ("true", 0.0), (1, 0.0),          # size above the market: no minimum
+    (False, 5.0), ("False", 5.0), (float("nan"), 5.0), (None, 5.0),  # otherwise the report's minimum
+])
+def test_a_size_above_the_market_is_sent_without_a_market_minimum(flag, sent_min):
+    """Mafer, 2026-12-08: Odoo rejects a price under a non-zero market_min_found, and a size above every
+    competitor size is priced under it on purpose. Odoo skips the check at 0; the maximum stays."""
+    [rec], [] = up.build_records(pd.DataFrame([_row(7, volume_outside_market=flag)]))
+    assert rec["market_min_found"] == sent_min
+    assert rec["market_max_found"] == 20.0
+
+
+def test_a_report_without_the_column_keeps_its_minimum():
+    row = _row(7)
+    row.pop("volume_outside_market", None)
+    [rec], [] = up.build_records(pd.DataFrame([row]))
+    assert rec["market_min_found"] == 5.0
+
+
 def test_missing_column_skips_every_row_and_exits_1(report, ids_file):
     rows = [{k: v for k, v in _row(i).items() if k != "predicted_price"} for i in range(3)]
     odoo = FakeOdoo()
