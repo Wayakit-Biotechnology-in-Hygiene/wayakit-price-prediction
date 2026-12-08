@@ -71,9 +71,23 @@ def test_a_clamped_price_shows_the_clamped_price_per_liter_not_the_model_one():
 
 def test_a_price_lifted_to_the_margin_floor_shows_the_floor_per_liter():
     row = _predict([_product("FLOOR", liters=4.0, cost=40.0)], [5.0]).iloc[0]
-    assert row["predicted_price"] == pytest.approx(57.15)  # 40 / 0.70 rounded up, above the model's 4 x 5
-    assert row["predicted_price_per_unit"] == pytest.approx(14.29)
+    assert row["predicted_price"] == pytest.approx(60.0)  # 40 x 1.05 / 0.70, above the model's 4 x 5
+    assert row["predicted_price_per_unit"] == pytest.approx(15.0)
     assert row["model_price_per_unit"] == pytest.approx(5.0)
+
+
+def test_the_floor_protects_the_expected_cost_but_the_report_keeps_odoos_cost():
+    """Mafer and Luisa, 2026-12-08: costs rise 5 % in every subindustry. The floor is cost x 1.05 / 0.70,
+    so the price keeps a 30 % margin on the higher cost; cost_per_unit and the margin stay on Odoo's cost."""
+    assert prediction.COST_INCREASE == pytest.approx(0.05)
+    row = _predict([_product("FLOOR", liters=1.0, cost=7.0)], [1.0]).iloc[0]
+    assert row["predicted_price"] == pytest.approx(10.5)  # 7 x 1.05 = 7.35, / 0.70 = 10.50
+    assert prediction.margin_on_price(row["predicted_price"], prediction.floor_cost(7.0)) >= prediction.MIN_MARGIN
+    assert row["cost_per_unit"] == pytest.approx(7.0)
+    assert row["porcentaje_de_ganancia"] == pytest.approx(50.0)  # (10.5 - 7) / 7
+    # A price above the higher floor does not move.
+    assert _predict([_product("HIGH", liters=1.0, cost=7.0)], [20.0]).iloc[0]["predicted_price"] == pytest.approx(20.0)
+    assert prediction.floor_cost(0.0) == 0.0 and prediction.floor_cost(-1.0) == -1.0
 
 
 def test_a_family_raised_price_shows_the_raised_price_per_liter():
@@ -105,7 +119,7 @@ def test_a_pack_of_pieces_divides_by_its_pieces():
 
 def test_a_product_without_a_size_has_no_price_per_unit():
     row = _predict([_product("NO-SIZE", cost=10.0)], []).iloc[0]
-    assert not row["has_size"] and row["predicted_price"] == pytest.approx(14.29)  # 10 / 0.70
+    assert not row["has_size"] and row["predicted_price"] == pytest.approx(15.0)  # 10 x 1.05 / 0.70
     assert row["predicted_price_per_unit"] == 0.0 and row["model_price_per_unit"] == 0.0
 
 

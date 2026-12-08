@@ -103,11 +103,11 @@ def test_the_margin_floor_still_wins():
     report = _predict([_product("NORMAL", 0.7, 4.0), _product("REFILL", 0.7, 5.0, packaging="refill")],
                       [20.0, 20.0])
     assert report.loc["REFILL", "predicted_price"] == pytest.approx(13.99)
-    # ...unless its own floor (5.00 / 0.70 = 7.15) is higher: then the floor wins.
+    # ...unless its own floor (5.00 x 1.05 / 0.70 = 7.50) is higher: then the floor wins.
     report = _predict([_product("NORMAL", 0.7, 4.0), _product("REFILL", 0.7, 5.0, packaging="refill")],
                       [10.0, 20.0])
     assert report.loc["NORMAL", "predicted_price"] == pytest.approx(7.0)
-    assert report.loc["REFILL", "predicted_price"] == pytest.approx(7.15)
+    assert report.loc["REFILL", "predicted_price"] == pytest.approx(7.5)
     assert prediction.margin_on_price(report.loc["REFILL", "predicted_price"], 5.0) >= prediction.MIN_MARGIN
 
 

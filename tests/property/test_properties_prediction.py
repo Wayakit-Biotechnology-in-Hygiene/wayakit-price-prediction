@@ -44,6 +44,9 @@ NUMERIC_COLUMNS = [
 # The floor is a 30 % margin on the PRICE, as the Odoo module tests it (`1 - cost / price >= 0.30`).
 MIN_MARGIN = 0.30
 FLOOR_FACTOR = 1 / (1 - MIN_MARGIN)
+# The prediction's floor protects the expected cost: Odoo's cost x 1.05 (Mafer and Luisa, 2026-12-08).
+COST_INCREASE = 0.05
+PRICE_FLOOR_FACTOR = (1 + COST_INCREASE) * FLOOR_FACTOR
 CENT = 0.01  # rounding to the cent; the floor is rounded up, so up to a whole cent
 MARKET_COLUMNS = ["type_of_product", "price_per_unit", "size", "is_reference"]
 # Size adjustment (2026-11-25): only rows larger than the SKU are adjusted, and a row counts as at most
@@ -259,10 +262,10 @@ def test_margin_floor_and_market_band(product_list, vol_market, unit_market, tre
     _assert_per_unit_is_the_final_price_over_size(product_list, report)
     for product, (_, row) in zip(product_list, report.iterrows()):
         cost = product["Unit_cost_SAR"]
-        floor = cost * FLOOR_FACTOR
+        floor = cost * PRICE_FLOOR_FACTOR
         price = row["predicted_price"]
         assert math.isfinite(price)
-        # Margin floor (C17): never below cost / 0.70, not even by rounding.
+        # Margin floor (C17): never below cost x 1.05 / 0.70, not even by rounding.
         assert price >= floor - 1e-9 * max(1.0, floor), (product, row.to_dict())
         # Cost 0 is held from the upload (2026-11-26, D3); a positive cost never is here (the
         # names carry no size and the subindustries are not held).
@@ -384,7 +387,7 @@ def test_product_without_measure_with_empty_pieces_gets_the_floor_and_no_size():
     empty = pd.DataFrame(columns=MARKET_COLUMNS)
     report = _run([product], empty, empty, [1.0])
     row = report.iloc[0]
-    assert row["predicted_price"] == 14.29 and row["volume"] == "0 units" and not row["has_size"]
+    assert row["predicted_price"] == 15.0 and row["volume"] == "0 units" and not row["has_size"]
 
 
 def _product(product_id, liters, subindustry="Pets", product_type="T0", cost=0.0):
@@ -863,7 +866,7 @@ def test_the_brake_never_lifts_a_banded_price_above_its_p75_ceiling():
     assert row["porcentaje_de_ganancia"] == pytest.approx(round((140.0 - 30.0) / 30.0 * 100, 2))
     products = [_product("FP-1", 1.0, cost=120.0)]
     floored = _generate(products, [130.0], BRAKE_MARKET, _previous(products, [180.0])).iloc[0]
-    assert floored["predicted_price"] == pytest.approx(171.43)  # cost / 0.70 above the ceiling: the floor wins
+    assert floored["predicted_price"] == pytest.approx(180.0)  # cost x 1.05 / 0.70 above the ceiling: the floor wins
     # Without a band (fewer than MIN_COMPETITORS_FOR_CLAMP rows) the p75 is not a ceiling.
     products = [_product("FP-1", 1.0, cost=30.0)]
     row = _generate(products, [130.0], NO_BAND_MARKET, _previous(products, [180.0], NO_BAND_MARKET)).iloc[0]
@@ -904,14 +907,14 @@ def test_a_price_set_by_the_band_or_without_size_is_not_braked():
     assert row["clamped_to_market"] and row["predicted_price"] == 140.0 and not row["stability_limited"]
     no_size = [_product("FP-2", 0.0, cost=10.0)]
     row = _generate(no_size, [], BRAKE_MARKET, _previous(no_size, [100.0])).iloc[0]
-    assert row["predicted_price"] == 14.29 and not row["stability_limited"] and row["previous_price"] == 100.0
+    assert row["predicted_price"] == 15.0 and not row["stability_limited"] and row["previous_price"] == 100.0
 
 
 def test_the_margin_floor_still_wins_over_the_brake():
-    """Cost rose: the floor (cost / 0.70 = 28.58) is far above the previous x 1.15 = 11.50."""
+    """Cost rose: the floor (cost x 1.05 / 0.70 = 30.00) is far above the previous x 1.15 = 11.50."""
     products = [_product("FP-1", 1.0, cost=20.0)]
     row = _generate(products, [20.0], NO_BAND_MARKET, _previous(products, [10.0], NO_BAND_MARKET)).iloc[0]
-    assert row["predicted_price"] == 28.58 and row["stability_limited"]
+    assert row["predicted_price"] == 30.0 and row["stability_limited"]
     products = [_product("FP-1", 1.0, cost=10.0)]
     row = _generate(products, [5.0], NO_BAND_MARKET, _previous(products, [40.0], NO_BAND_MARKET)).iloc[0]
     assert row["predicted_price"] == pytest.approx(34.0) and row["stability_limited"]
@@ -1019,8 +1022,8 @@ def test_the_brake_chained_through_generate_predictions(product_list, vol_market
     for i, (product, (_, row)) in enumerate(zip(second_list, report.iterrows())):
         old = previous.iloc[i]
         cost, price = product["Unit_cost_SAR"], row["predicted_price"]
-        floor_price = prediction.apply_margin_floor(0.0, cost)
-        assert price >= cost * FLOOR_FACTOR - 1e-9 * max(1.0, cost * FLOOR_FACTOR)
+        floor_price = prediction.apply_margin_floor(0.0, cost * (1 + COST_INCREASE))
+        assert price >= cost * PRICE_FLOOR_FACTOR - 1e-9 * max(1.0, cost * PRICE_FLOOR_FACTOR)
         assert row["previous_price"] == pytest.approx(old["predicted_price"], nan_ok=True)
         column, size = _size(product)
         band = _band(product, market, unit_market, elasticity)
@@ -1056,7 +1059,7 @@ def test_the_brake_chained_through_generate_predictions(product_list, vol_market
         column, size = _size(big)
         band = _band(big, market, unit_market, elasticity)
         if (band is None or size <= band[4] or big_row.family_raised
-                or big_row.predicted_price <= prediction.apply_margin_floor(0.0, big["Unit_cost_SAR"])):
+                or big_row.predicted_price <= prediction.apply_margin_floor(0.0, big["Unit_cost_SAR"] * (1 + COST_INCREASE))):
             continue
         for j, (small, small_row) in enumerate(zip(second_list, report.itertuples())):
             small_column, small_size = _size(small)
@@ -1087,7 +1090,7 @@ def test_the_family_rule_stays_inside_one_subindustry_type_and_kind_and_ignores_
     report = _predict(products, [100.0, 1.0, 1.0, 1000.0, 10.0], _market([]), elasticity=None)
     assert report["family_raised"].tolist() == [False, False, False, False, True]
     assert report.iloc[4]["predicted_price"] == pytest.approx(70.0)  # 40 raised to the 0.7 L price (100/L x 0.7), not the held 500
-    assert report.iloc[1]["predicted_price"] == report.iloc[2]["predicted_price"] == pytest.approx(7.15)  # floor: 5 / 0.70 rounded up (7.14 has a 29.97 % margin)
+    assert report.iloc[1]["predicted_price"] == report.iloc[2]["predicted_price"] == pytest.approx(7.5)  # floor: 5 x 1.05 / 0.70
 
 
 @pytest.mark.parametrize("name, volume, cost, subindustry, low, expected", [
