@@ -33,7 +33,7 @@ prediction = load_module("ml_model/3_predicted_prices.py")
 pytestmark = pytest.mark.property
 
 TYPES = ["T0", "T1", "T2", "T3"]
-SUBINDUSTRIES = ["Home", "Pets"]
+SUBINDUSTRIES = ["Home", "Pets", "Facilities management"]
 # Report column names come from production (`porcentaje_de_ganancia` is part of the CSV contract).
 NUMERIC_COLUMNS = [
     "predicted_price", "predicted_price_per_unit", "model_price_per_unit", "porcentaje_de_ganancia",
@@ -51,6 +51,8 @@ MARKET_COLUMNS = ["type_of_product", "price_per_unit", "size", "is_reference"]
 MAX_SIZE_RATIO = 4.0
 # Ceiling quantile per channel (Mafer, 2026-12-06, decision card): B2C p75, B2B p60.
 CEILING_Q = {"B2C": 0.75, "B2B": 0.60}
+# Facilities management keeps the p75 in any channel (Mafer, 2026-12-08).
+CEILING_Q_SUBINDUSTRY = {"Facilities management": 0.75}
 
 
 def _ratio(size, row_sizes):
@@ -187,7 +189,8 @@ def _band(product, vol_market, unit_market, elasticity=None):
                      and (similar_count(reference) >= 3 or similar_count(rows) < 3))
     used = reference if use_reference else rows
     low = rows["price_per_unit"].min()
-    p75 = _p75(used, size, elasticity, CEILING_Q[product["channel"]])
+    q = CEILING_Q_SUBINDUSTRY.get(product["subindustry"], CEILING_Q[product["channel"]])
+    p75 = _p75(used, size, elasticity, q)
     return (len(rows), low, p75, rows["size"].min(), rows["size"].max())
 
 
@@ -497,6 +500,32 @@ def test_b2b_ceiling_is_the_p60_and_b2c_keeps_the_p75():
 @pytest.mark.parametrize("channel, expected", [("B2C", 0.75), ("B2B", 0.60), (" B2B ", 0.60), ("", 0.75), (None, 0.75)])
 def test_ceiling_quantile_per_channel(channel, expected):
     assert prediction.ceiling_quantile_for(channel) == expected
+
+
+@pytest.mark.parametrize("channel, subindustry, expected", [
+    ("B2B", "Facilities management", 0.75), ("B2B", " Facilities management ", 0.75),
+    ("B2C", "Facilities management", 0.75), ("B2B", "Hotels", 0.60), ("B2B", "Industrial facilities", 0.60),
+    ("B2B", "facilities management", 0.60), ("B2B", None, 0.60), ("B2C", "Home", 0.75)])
+def test_ceiling_quantile_per_subindustry(channel, subindustry, expected):
+    """Mafer, 2026-12-08: Facilities management goes back to the p75; the rest of B2B keeps the p60.
+    The name must match exactly (like the subindustry lists of the pipeline)."""
+    assert prediction.ceiling_quantile_for(channel, subindustry) == expected
+
+
+def test_facilities_management_b2b_gets_the_p75_and_another_b2b_subindustry_the_p60():
+    """Same market, same model price, both B2B: only the subindustry changes the ceiling."""
+    prices = [10.0, 12.0, 14.0, 16.0, 18.0]
+    market = _market([("T0", p, 1.0, False) for p in prices])
+    report = prediction.generate_predictions(
+        pd.DataFrame([_product("FM", 1.0, subindustry="Facilities management") | {"channel": "B2B"},
+                      _product("HO", 1.0, subindustry="Hotels") | {"channel": "B2B"}]),
+        FakeModel([100.0, 100.0], [1.0]), FakeModel([], [1.0]),
+        ["volume_liters"], ["total_quantity"], market, _market([]))
+    fm, hotels = report.iloc[0], report.iloc[1]
+    assert fm["ceiling_quantile"] == 0.75 and hotels["ceiling_quantile"] == 0.60
+    assert fm["predicted_price"] == pytest.approx(float(np.quantile(prices, 0.75))) == fm["market_p75_found"]
+    assert hotels["predicted_price"] == pytest.approx(float(np.quantile(prices, 0.60)))
+    assert fm["clamped_to_market"] and hotels["clamped_to_market"]
 
 
 def test_two_reference_prices_are_not_enough():
