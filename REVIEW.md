@@ -8,7 +8,7 @@ Rules that block a PI commit or PR. They are applied by `pi-reviewer` (and by an
 git show "${PI_BASE_REF:-origin/server-improvement}:REVIEW.md"
 ```
 
-That way a change cannot modify its own checks. The base is `origin/server-improvement` (what runs in production); later it will be `origin/main`. If this file does not exist in the base yet, the PR that creates it is reviewed by Mafer: it is the first step of the setup, a PR with only the checks (see the `team` skill).
+That way a change cannot modify its own checks. The base is `origin/server-improvement`, the branch PRs target (production runs `main` through F4 releases since 2026-12-01); a release PR `server-improvement` → `main` is reviewed and verified with `PI_BASE_REF=origin/main`. If this file does not exist in the base yet, the PR that creates it is reviewed by Mafer: it is the first step of the setup, a PR with only the checks (see the `team` skill).
 
 ## Categories
 
