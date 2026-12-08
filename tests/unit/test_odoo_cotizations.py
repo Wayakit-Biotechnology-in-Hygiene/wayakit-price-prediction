@@ -22,17 +22,24 @@ cot = load_module("ml_model/odoo_api_cotizations.py")
 KSA_COMPANY = {"id": 7, "name": "Fake KSA Co", "currency_id": [153, "SAR"]}
 
 
-class FakeModels:
-    """Answers `res.company` with one Saudi company (SAR) and every other call with `records`."""
+ORDER_DATES = {10: "2026-11-02 09:15:00", 11: "2025-12-20 23:59:59"}
 
-    def __init__(self, records):
+
+class FakeModels:
+    """Answers `res.company` with one Saudi company (SAR), `sale.order` `read` with the dates in
+    `order_dates` (only for the ids asked) and every other call with `records`."""
+
+    def __init__(self, records, order_dates=None):
         self.records = records
+        self.order_dates = ORDER_DATES if order_dates is None else order_dates
         self.calls = []
 
     def execute_kw(self, db, uid, token, model, method, args, kwargs=None):
         self.calls.append((model, method, args, kwargs))
         if model == "res.company":
             return [dict(KSA_COMPANY)]
+        if model == "sale.order":
+            return [{"id": i, "date_order": self.order_dates[i]} for i in args[0] if i in self.order_dates]
         return list(self.records)
 
 
@@ -42,8 +49,10 @@ def _session(records):
 
 
 LINES = [
-    {"id": 1, "name": "[FP-001] Fake cleaner 1 L", "product_uom_qty": 4.0, "price_subtotal": 100.0},
-    {"id": 2, "name": "[FP-002]   Fake wipes x80", "product_uom_qty": 2.0, "price_subtotal": 30.0},
+    {"id": 1, "name": "[FP-001] Fake cleaner 1 L", "product_uom_qty": 4.0, "price_subtotal": 100.0,
+     "order_id": [10, "S00010"]},
+    {"id": 2, "name": "[FP-002]   Fake wipes x80", "product_uom_qty": 2.0, "price_subtotal": 30.0,
+     "order_id": [11, "S00011"]},
 ]
 
 
@@ -92,15 +101,46 @@ def test_fetch_sends_the_window_in_the_domain_and_asks_only_the_needed_fields():
     assert ["order_id.date_order", "<=", end] in domain
     assert ["order_id.state", "=", "sale"] in domain
     assert ["name", "like", "[FP-%"] in domain
-    assert kwargs == {"fields": ["name", "product_uom_qty", "price_subtotal"]}
+    assert kwargs == {"fields": ["name", "product_uom_qty", "price_subtotal", "order_id"]}
 
 
-def test_records_to_dataframe_extracts_id_description_and_unit_price():
-    df = cot.records_to_dataframe(LINES)
-    assert list(df.columns) == ["Product_ID", "Description", "approved_quote_price"]
+def test_records_to_dataframe_extracts_id_description_unit_price_and_order_date():
+    df = cot.records_to_dataframe(LINES, {10: "2026-11-02", 11: "2025-12-20"})
+    assert list(df.columns) == ["Product_ID", "Description", "approved_quote_price", "Order_date"]
     assert df["Product_ID"].tolist() == ["FP-001", "FP-002"]
     assert df["Description"].tolist() == ["Fake cleaner 1 L", "Fake wipes x80"]
     assert df["approved_quote_price"].tolist() == [25.0, 15.0]
+    assert df["Order_date"].tolist() == ["2026-11-02", "2025-12-20"]
+
+
+def test_order_dates_are_read_once_per_order_and_cut_to_the_day():
+    lines = LINES + [dict(LINES[0], id=3)]  # two lines of order 10
+    session, models = _session(lines)
+    assert cot.fetch_order_dates(session, lines) == {10: "2026-11-02", 11: "2025-12-20"}
+    [(model, method, args, kwargs)] = models.calls
+    assert (model, method, args, kwargs) == ("sale.order", "read", [[10, 11]], {"fields": ["date_order"]})
+
+
+def test_order_dates_are_read_in_chunks(monkeypatch):
+    monkeypatch.setattr(cot, "ORDER_READ_CHUNK", 1)
+    session, models = _session(LINES)
+    cot.fetch_order_dates(session, LINES)
+    assert [c[2] for c in models.calls] == [[[10]], [[11]]]
+
+
+@pytest.mark.parametrize("order_dates", [{10: "2026-11-02 09:15:00"}, {10: "2026-11-02 09:15:00", 11: False}],
+                         ids=["order-not-returned", "order-without-date"])
+def test_an_order_without_a_date_is_an_error(order_dates):
+    models = FakeModels(LINES, order_dates)
+    session = OdooSession(models=models, db="FAKE-db", uid=1, api_token="FAKE-token")
+    with pytest.raises(ValueError, match="without date_order"):
+        cot.fetch_order_dates(session, LINES)
+
+
+def test_a_line_without_an_order_is_an_error():
+    session, _ = _session([])
+    with pytest.raises(ValueError, match="no order_id"):
+        cot.fetch_order_dates(session, [dict(LINES[0], order_id=False)])
 
 
 # --- main ---------------------------------------------------------------------------------------
@@ -110,7 +150,9 @@ def test_main_writes_the_csv_and_returns_0(tmp_path):
     assert cot.main(["--output", str(out)], session=session, today=date(2026, 11, 17)) == 0
     df = pd.read_csv(out, encoding="utf-8-sig")
     assert df["Product_ID"].tolist() == ["FP-001", "FP-002"]
-    assert [c[:2] for c in models.calls] == [("res.company", "search_read"), ("sale.order.line", "search_read")]
+    assert df["Order_date"].tolist() == ["2026-11-02", "2025-12-20"]
+    assert [c[:2] for c in models.calls] == [("res.company", "search_read"), ("sale.order.line", "search_read"),
+                                             ("sale.order", "read")]
     assert ["company_id", "=", 7] in models.calls[1][2][0], "only the KSA company's sales"
     assert models.calls[1][2][0][-2:] == [["order_id.date_order", ">=", "2025-11-17 00:00:00"],
                                          ["order_id.date_order", "<=", "2026-11-17 23:59:59"]]

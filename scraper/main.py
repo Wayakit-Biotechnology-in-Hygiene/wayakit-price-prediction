@@ -226,7 +226,7 @@ COVERAGE_COLUMNS = [
     'subindustry', 'type_of_product', 'site', 'keyword',
     'found', 'relevant', 'rows_written', 'ai_failures', 'error',
 ]
-B2C_SUBINDUSTRIES = ['home', 'automotive', 'pets']  # compared in lowercase
+B2C_SUBINDUSTRIES = ['home', 'automotive', 'pets', 'babies', 'sports']  # compared in lowercase
 # B2B sites are only searched with a site-specific keyword or general modifiers.
 KEYWORD_REQUIRED_SITES = ['fine', 'gogreen', 'officesupply', 'aerosense']
 # ... except in B2C for these: GoGreen's own search ignores the query (the relevance AI picks from
@@ -308,6 +308,8 @@ def parse_instruction(row):
 def sites_for(sub_industry, base_keyword):
     """Sites to scrape for a subindustry, minus the Mumzworld and SACO exclusions.
     The TARGET_MAP lookup is case-sensitive on purpose (C06 is a separate decision)."""
+    if base_keyword in config.NOT_SEARCHED.get(sub_industry, ()):
+        return []
     sites_to_scrape = config.TARGET_MAP.get(sub_industry, []).copy()
     if base_keyword in config.MUMZWORLD_EXCLUSIONS and 'mumzworld' in sites_to_scrape:
         sites_to_scrape.remove('mumzworld')

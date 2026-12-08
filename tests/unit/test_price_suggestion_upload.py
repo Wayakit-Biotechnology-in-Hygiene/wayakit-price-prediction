@@ -599,7 +599,7 @@ def test_without_size_reads_the_flag_and_the_volume():
 
 
 def test_products_without_a_size_are_never_uploaded(report, ids_file, tmp_path):
-    """Their price is only the cost x 1.30 floor: they are left out of the batch, and they do not
+    """Their price is only the margin floor: they are left out of the batch, and they do not
     count as unparseable rows (40 % of the report here, far above the 5 % limit)."""
     out = tmp_path / "dry.csv"
     rows = [_row(0), _row(1, volume="0 units", has_size=False), _row(2, has_size=True),

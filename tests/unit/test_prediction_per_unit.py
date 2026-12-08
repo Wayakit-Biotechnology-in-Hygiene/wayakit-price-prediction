@@ -57,19 +57,22 @@ def _predict(products, vol_prices, vol_market=None, unit_prices=(), unit_market=
 
 
 def test_a_clamped_price_shows_the_clamped_price_per_liter_not_the_model_one():
-    """The FP-RES-02100 shape (2026-11-29 upload): 0.7 L, model 68.30/L, band p75 about 10.74/L."""
+    """The FP-RES-02100 shape (2026-11-29 upload): 0.7 L, model 68.30/L, band p75 about 10.74/L.
+
+    B2B, so since 2026-12-06 the ceiling is the p60 (Mafer, decision card): 10.296/L x 0.7 L."""
     market = _market([("T0", p, 0.7, False) for p in (8.0, 9.0, 10.0, 10.74, 10.74)])
     row = _predict([_product("FP-RES-02100", liters=0.7, cost=1.0)], [68.30], market).iloc[0]
     assert row["clamped_to_market"]
-    assert row["predicted_price"] == pytest.approx(7.52)
-    assert row["predicted_price_per_unit"] == pytest.approx(10.74)
+    assert row["ceiling_quantile"] == 0.60
+    assert row["predicted_price"] == pytest.approx(7.21)
+    assert row["predicted_price_per_unit"] == pytest.approx(10.30)
     assert row["model_price_per_unit"] == pytest.approx(68.30)
 
 
 def test_a_price_lifted_to_the_margin_floor_shows_the_floor_per_liter():
     row = _predict([_product("FLOOR", liters=4.0, cost=40.0)], [5.0]).iloc[0]
-    assert row["predicted_price"] == pytest.approx(52.0)  # 40 x 1.30, above the model's 4 x 5
-    assert row["predicted_price_per_unit"] == pytest.approx(13.0)
+    assert row["predicted_price"] == pytest.approx(57.15)  # 40 / 0.70 rounded up, above the model's 4 x 5
+    assert row["predicted_price_per_unit"] == pytest.approx(14.29)
     assert row["model_price_per_unit"] == pytest.approx(5.0)
 
 
@@ -102,7 +105,7 @@ def test_a_pack_of_pieces_divides_by_its_pieces():
 
 def test_a_product_without_a_size_has_no_price_per_unit():
     row = _predict([_product("NO-SIZE", cost=10.0)], []).iloc[0]
-    assert not row["has_size"] and row["predicted_price"] == pytest.approx(13.0)
+    assert not row["has_size"] and row["predicted_price"] == pytest.approx(14.29)  # 10 / 0.70
     assert row["predicted_price_per_unit"] == 0.0 and row["model_price_per_unit"] == 0.0
 
 

@@ -188,6 +188,22 @@ def _text_column(df, column, default):
     return values.where(values.notna() & (values != ''), default).astype(object)
 
 
+def _raw_text_column(df, column):
+    """`df[column]` as stripped text, '' where it is missing or empty (identity columns only)."""
+    if column not in df:
+        return pd.Series([''] * len(df), index=df.index, dtype=object)
+    values = df[column].astype('string').str.strip()
+    return values.fillna('').astype(object)
+
+
+def _iso_date_column(df, column, dayfirst):
+    """`df[column]` as YYYY-MM-DD text, '' where it is missing or unreadable."""
+    if column not in df:
+        return pd.Series([''] * len(df), index=df.index, dtype=object)
+    dates = pd.to_datetime(df[column], errors='coerce', dayfirst=dayfirst, format='mixed')
+    return dates.dt.strftime('%Y-%m-%d').fillna('').astype(object)
+
+
 def load_and_clean_raw_data():
     logger.info("--- 1. Loading and cleaning raw competitor data ---")
     df_test4 = pd.read_csv('scraper/competitors_complete.csv')
@@ -224,6 +240,18 @@ def load_and_clean_raw_data():
     df_test4_clean['source_channel'] = ''
     df_prod_clean['origin'] = 'unknown'
     df_prod_clean['source_channel'] = _text_column(df_prod, 'Source channel', '').values
+
+    # Who each row is, for the competitors listed next to every suggestion (2026-12-06). Scraper rows
+    # carry `product`, `source`, `url` and `date` (ISO); Odoo rows `Product name`, `Source`, `Link`
+    # and `Date` (DD/MM/YYYY, since the Odoo reader writes it that way). Never used by the model.
+    df_test4_clean['comp_product'] = _raw_text_column(df_test4, 'product').values
+    df_test4_clean['comp_source'] = _raw_text_column(df_test4, 'source').values
+    df_test4_clean['comp_url'] = _raw_text_column(df_test4, 'url').values
+    df_test4_clean['comp_date'] = _iso_date_column(df_test4, 'date', dayfirst=False).values
+    df_prod_clean['comp_product'] = _raw_text_column(df_prod, 'Product name').values
+    df_prod_clean['comp_source'] = _raw_text_column(df_prod, 'Source').values
+    df_prod_clean['comp_url'] = _raw_text_column(df_prod, 'Link').values
+    df_prod_clean['comp_date'] = _iso_date_column(df_prod, 'Date', dayfirst=True).values
 
     competitor_data = pd.concat([df_test4_clean, df_prod_clean], ignore_index=True)
     logger.info(f"✅ Raw data combined. Total: {len(competitor_data)} rows.")

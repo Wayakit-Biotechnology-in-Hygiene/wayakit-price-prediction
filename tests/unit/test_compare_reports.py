@@ -33,8 +33,8 @@ def test_summary_by_subindustry():
     pets, home, total = table.loc["Pets"], table.loc["Home"], table.loc["All"]
     assert (pets["n"], pets["n_changed"], pets["median_ratio"]) == (3, 2, 0.8)
     assert (pets["n_with_p75"], pets["pct_old_above_p75"], pets["pct_new_above_p75"]) == (3, 100.0, 33.3)
-    # Home C: 70 > p75 60 only because the floor (50 x 1.30 = 65) is above the p75; F is above
-    # it with a floor of 1.30, so it counts as above but not as "because of the floor".
+    # Home C: 70 > p75 60 only because the floor (50 / 0.70 = 71.43) is above the p75; F is above
+    # it with a floor of 1.43, so it counts as above but not as "because of the floor".
     assert (home["n"], home["n_with_p75"], home["pct_new_above_p75"], home["pct_new_above_p75_floor"]) == (3, 2, 100.0, 50.0)
     assert total["n"] == 6 and total["n_changed"] == 3
 
