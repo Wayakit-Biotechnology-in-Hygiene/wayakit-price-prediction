@@ -178,7 +178,20 @@ def row_to_record(row) -> dict:
     if competitors != int(competitors):
         raise ValueError(f"'competitors_count' is not an integer: {row['competitors_count']!r}")
     record['competitors_count'] = int(competitors)
+    if _is_true(row.get('volume_outside_market')):
+        # The pipeline prices a size above every competitor size under the market's cheapest price
+        # per liter on purpose (large sizes cost less per liter), and Odoo rejects a suggestion under
+        # a non-zero market_min_found, which turned 4 L gallons into cost-plus prices far under their
+        # 0.7 L sibling. Odoo skips the minimum check at 0 (Mafer, 2026-12-08); the report keeps it.
+        record['market_min_found'] = 0.0
     return record
+
+
+def _is_true(value) -> bool:
+    """True for True, 1 or the text 'true' / '1' (a report column read back from CSV)."""
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return False
+    return str(value).strip().lower() in ('true', '1', '1.0')
 
 
 def without_size(df: pd.DataFrame) -> pd.Series:
