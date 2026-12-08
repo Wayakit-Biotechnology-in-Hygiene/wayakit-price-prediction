@@ -34,6 +34,11 @@ CEILING_QUANTILE = 0.75        # the ceiling is the p75 per liter / per piece x 
 # The band key and report column keep the name `p75` / `market_p75_found`: they hold the channel's
 # ceiling, and `ceiling_quantile` in the report says which quantile it is.
 CEILING_QUANTILE_BY_CHANNEL = {'B2C': 0.75, 'B2B': 0.60}
+# Ceiling per subindustry, before the channel's (Mafer, 2026-12-08): Facilities management, a B2B
+# subindustry, goes back to the p75. It is the only B2B subindustry with enough approved quotes to
+# judge (28 SKUs on the 2026-11-29 data): with the p60 its Spark tier was under what the customer
+# had already paid in 17 of them, and still is in 16 with the p75. Exact subindustry name.
+CEILING_QUANTILE_BY_SUBINDUSTRY = {'Facilities management': 0.75}
 # Size adjustment of the ceiling (Mafer, 2026-11-25: small bottles): only rows LARGER than the SKU
 # are adjusted, up to the SKU's size, and a row counts as at most 4x larger, so the curve is never
 # extrapolated far. Rows smaller than the SKU are taken as they are: adjusting them down too
@@ -162,8 +167,12 @@ def calculate_confidence(model, X):
     confidence = max(0, (1 - (cov * 2))) * 100
     return round(confidence, 2)
 
-def ceiling_quantile_for(channel):
-    """The ceiling quantile of a channel (CEILING_QUANTILE_BY_CHANNEL, else CEILING_QUANTILE)."""
+def ceiling_quantile_for(channel, subindustry=None):
+    """The ceiling quantile of a SKU: its subindustry's (CEILING_QUANTILE_BY_SUBINDUSTRY), else its
+    channel's (CEILING_QUANTILE_BY_CHANNEL), else CEILING_QUANTILE."""
+    sub = subindustry.strip() if isinstance(subindustry, str) else subindustry
+    if sub in CEILING_QUANTILE_BY_SUBINDUSTRY:
+        return CEILING_QUANTILE_BY_SUBINDUSTRY[sub]
     key = channel.strip() if isinstance(channel, str) else channel
     return CEILING_QUANTILE_BY_CHANNEL.get(key, CEILING_QUANTILE)
 
@@ -172,7 +181,8 @@ def market_band(rows, size, elasticity=None, ceiling_quantile=CEILING_QUANTILE):
     """Market band of one SKU from the market rows of its type (price per unit and size columns).
 
     The key `p75` is the ceiling: the `ceiling_quantile` (p75 by default; p60 for B2B since
-    2026-12-06, see CEILING_QUANTILE_BY_CHANNEL) of the same rows the median uses.
+    2026-12-06 except Facilities management, see ceiling_quantile_for) of the same rows the median
+    uses.
 
     - `count`: rows of the type; `low`: their minimum price per unit; `max`: their maximum;
       `size_min` / `size_max`: their size range.
@@ -397,7 +407,7 @@ def generate_predictions(df_wayakit, model_vol, model_unit, vol_cols, unit_cols,
 
         rows = markets[kind].get(row.get('type_of_product'))
         elasticity = elasticity_for(vol_elasticity, row.get('channel')) if kind == 'volume' else None
-        quantile = item['ceiling_quantile'] = ceiling_quantile_for(row.get('channel'))
+        quantile = item['ceiling_quantile'] = ceiling_quantile_for(row.get('channel'), row.get('subindustry'))
         band = market_band(rows, item['size'], elasticity, quantile)
         if band is not None:
             band['ceiling_source'] = 'all' if band['count'] >= MIN_COMPETITORS_FOR_CLAMP else ''

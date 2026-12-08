@@ -10,5 +10,76 @@
     "date": "2026-11-17",
     "approved_by": "Mafer"
   },
-  "changes": []
+  "changes": [
+    {
+      "file": "ml_model/wayakit_prediction_report.csv",
+      "type": "value_changed",
+      "column": "ceiling_quantile",
+      "subindustry": "Facilities management",
+      "expected_cells": 83,
+      "reason": "Facilities management goes back to the p75 ceiling: 0.60 -> 0.75 on every row of the subindustry.",
+      "date": "2026-12-08",
+      "approved_by": "Mafer"
+    },
+    {
+      "file": "ml_model/wayakit_prediction_report.csv",
+      "type": "value_changed",
+      "column": "market_p75_found",
+      "subindustry": "Facilities management",
+      "expected_cells": 35,
+      "reason": "Facilities management goes back to the p75 ceiling: the band ceiling of its SKUs with a market band rises.",
+      "date": "2026-12-08",
+      "approved_by": "Mafer"
+    },
+    {
+      "file": "ml_model/wayakit_prediction_report.csv",
+      "type": "value_changed",
+      "column": "porcentaje_de_ganancia",
+      "subindustry": "Facilities management",
+      "expected_cells": 16,
+      "reason": "Facilities management goes back to the p75 ceiling: the margin follows the 16 prices that rise.",
+      "date": "2026-12-08",
+      "approved_by": "Mafer"
+    },
+    {
+      "file": "ml_model/wayakit_prediction_report.csv",
+      "type": "value_changed",
+      "column": "predicted_price",
+      "subindustry": "Facilities management",
+      "expected_cells": 16,
+      "reason": "Facilities management goes back to the p75 ceiling: 16 prices rise 2-76 % (median +22 %) on the frozen data.",
+      "date": "2026-12-08",
+      "approved_by": "Mafer"
+    },
+    {
+      "file": "ml_model/wayakit_prediction_report.csv",
+      "type": "value_changed",
+      "column": "predicted_price_per_unit",
+      "subindustry": "Facilities management",
+      "expected_cells": 16,
+      "reason": "Facilities management goes back to the p75 ceiling: the price per unit of the 16 prices that rise.",
+      "date": "2026-12-08",
+      "approved_by": "Mafer"
+    },
+    {
+      "file": "ml_model/wayakit_prediction_report.csv",
+      "type": "value_changed",
+      "column": "clamped_to_market",
+      "subindustry": "Facilities management",
+      "expected_cells": 5,
+      "reason": "Facilities management goes back to the p75 ceiling: 5 model prices now fall under the higher ceiling.",
+      "date": "2026-12-08",
+      "approved_by": "Mafer"
+    },
+    {
+      "file": "ml_model/wayakit_prediction_report.csv",
+      "type": "value_changed",
+      "column": "family_raised",
+      "subindustry": "Facilities management",
+      "expected_cells": 1,
+      "reason": "Facilities management goes back to the p75 ceiling: one SKU no longer needs the family rule.",
+      "date": "2026-12-08",
+      "approved_by": "Mafer"
+    }
+  ]
 }
